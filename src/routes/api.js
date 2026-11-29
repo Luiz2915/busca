@@ -42,7 +42,7 @@ const intParam = (v) => { const n = Number(v); if (!Number.isInteger(n)) throw n
 // ───────── Saúde e autenticação ─────────
 router.get('/api/health', () => ({ ok: true, version: '1.0.0', time: new Date().toISOString() }));
 // Diagnóstico agregado da base da Receita (só contagens, nenhum dado pessoal)
-router.get('/api/health/receita', ({ query }) => {
+router.get('/api/health/receita', async ({ query }) => {
   const d = getRfDb();
   if (!d) return rfStatus();
   const uf = String(query.uf || 'GO').toUpperCase().slice(0, 2);
@@ -54,6 +54,14 @@ router.get('/api/health/receita', ({ query }) => {
     municipiosTop: q1('SELECT municipio_nome, municipio_rf, count(*) n FROM rf_estabelecimentos WHERE uf = ? GROUP BY municipio_nome, municipio_rf ORDER BY n DESC LIMIT 8', uf),
     semMunicipio: q1('SELECT count(*) n FROM rf_estabelecimentos WHERE municipio_nome IS NULL'),
     costura: q1("SELECT cnae_principal, count(*) n FROM rf_estabelecimentos WHERE uf = ? AND cnae_principal LIKE '14126%' GROUP BY cnae_principal", uf),
+    testeCostureiraGoiania: await (async () => {
+      try {
+        const c = instantiate(null, 'receita_local');
+        const q = parseQuery('Costureira', { segment: 'costureira', location: { city: 'Goiânia' } });
+        const r = await c.search(q, { city: 'Goiânia', state: 'GO' }, { limit: 1000 });
+        return { encontrados: r.length, comTelefone: r.filter((x) => x.phones.length).length, cnaes: q.segment?.cnae };
+      } catch (e) { return { erro: e.message }; }
+    })(),
     exemploLinha: q1('SELECT cnae_principal, situacao, uf, municipio_rf, municipio_nome, length(telefone1) tel_len, bairro IS NOT NULL tem_bairro FROM rf_estabelecimentos LIMIT 3'),
   };
 });
