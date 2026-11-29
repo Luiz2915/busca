@@ -36,6 +36,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const server = await createApp();
   server.listen(config.port, config.host, () => console.log(`[busca] http://localhost:${config.port}`));
   ensureRfData(); // não bloqueia: o servidor já atende enquanto baixa
+  setInterval(() => ensureRfData(), 20 * 60e3).unref(); // tenta de novo se a base ainda não foi publicada
   setInterval(() => cache.purgeExpired(), 3600e3).unref();
   const stop = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGINT', stop);

@@ -59,7 +59,7 @@ export const rfStatus = () => {
 
 /** Baixa a base pronta (RF_DATA_URL, .db.gz) se ainda não existir. Roda em segundo plano na inicialização. */
 export async function ensureRfData(url = process.env.RF_DATA_URL) {
-  if (!url || existsSync(RF_FILE)) return;
+  if (!url || existsSync(RF_FILE) || status.state === 'downloading') return;
   const tmp = RF_FILE + '.part';
   status = { state: 'downloading', message: 'Baixando base da Receita…' };
   try {
