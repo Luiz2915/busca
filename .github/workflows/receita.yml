@@ -18,6 +18,11 @@ on:
 permissions:
   contents: write
 
+# uma execução por vez: a nova cancela a anterior
+concurrency:
+  group: receita
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest

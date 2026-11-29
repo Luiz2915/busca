@@ -29,7 +29,10 @@ async function download(url, file) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const size = Number(res.headers.get('content-length')) || 0;
       if (existsSync(file) && size && statSync(file).size === size) { console.log(`  já baixado: ${file}`); res.body?.cancel(); return; }
-      await pipeline(Readable.fromWeb(res.body), createWriteStream(file));
+      let got = 0, next = 200e6;
+      const body = Readable.fromWeb(res.body);
+      body.on('data', (c) => { got += c.length; if (got >= next) { console.log(`  ${file}: ${(got / 1e6).toFixed(0)}/${(size / 1e6).toFixed(0)} MB`); next += 200e6; } });
+      await pipeline(body, createWriteStream(file));
       console.log(`  ✓ ${file} (${(statSync(file).size / 1e6).toFixed(0)} MB)`);
       return;
     } catch (e) {
@@ -78,8 +81,14 @@ const files = src.files.filter((f) => /^(Estabelecimentos\d|Empresas\d|Municipio
 notice(`Fonte: ${src.name} · mês ${src.mes} · ${files.length} arquivos`);
 if (!files.some((f) => /^Estabelecimentos/i.test(f))) fail(`Arquivos de Estabelecimentos não encontrados em ${src.name} (${src.files.slice(0, 20).join(', ')})`);
 mkdirSync(DEST, { recursive: true });
+// 4 downloads em paralelo (o servidor da Receita limita a velocidade por conexão); menores primeiro
+const t0 = Date.now();
+const queue = [...files].sort((a, b) => (/Estab/i.test(a) ? 1 : 0) - (/Estab/i.test(b) ? 1 : 0));
 try {
-  for (const f of files) await download(src.url(f), join(DEST, f));
+  await Promise.all(Array.from({ length: Number(args.paralelo) || 4 }, async () => {
+    while (queue.length) { const f = queue.shift(); await download(src.url(f), join(DEST, f)); }
+  }));
 } catch (e) { fail(`Falha no download: ${e.cause?.code || ''} ${e.message}`); }
+notice(`Download concluído em ${Math.round((Date.now() - t0) / 60000)} min`);
 writeFileSync(join(DEST, 'MES'), src.mes);
 console.log('✓ Download concluído');
