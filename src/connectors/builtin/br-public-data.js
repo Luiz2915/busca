@@ -1,6 +1,6 @@
 // Dados públicos brasileiros: CNPJ (BrasilAPI, CNPJ.ws, base local da Receita Federal), ViaCEP e IBGE.
 import { Connector, ConnectorError } from '../base.js';
-import { getDb } from '../../db/index.js';
+import { getRfDb, rfStatus } from '../../db/rf.js';
 import { norm, onlyDigits, titleCase } from '../../core/text.js';
 
 // ───────────────────────── BrasilAPI — CNPJ (espelho dos dados abertos da Receita) ─────────────────────────
@@ -78,7 +78,7 @@ export class ReceitaLocal extends Connector {
     id: 'receita_local', name: 'Receita Federal — base aberta do CNPJ (local)', category: 'public_data',
     description: 'Pesquisa na base completa de estabelecimentos da Receita Federal importada localmente (scripts/import-receita.js). Permite buscar por nome, CNAE, cidade, bairro e CEP, com telefones e e-mails declarados — a fonte brasileira mais abrangente.',
     docsUrl: 'https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj', auth: [],
-    capabilities: ['search', 'cnpj', 'enrich'], rateLimit: { rps: 100 }, defaultEnabled: true, returns: ['phone', 'email', 'cnpj'],
+    capabilities: ['search', 'cnpj', 'enrich'], rateLimit: { rps: 100 }, defaultEnabled: true, returns: ['phone', 'email', 'cnpj'], handlesPhrases: true,
     terms: 'Dados públicos da Receita Federal. Telefones/e-mails de empresário individual e MEI são dados pessoais: use base legal adequada (ex.: legítimo interesse) e respeite opt-out.',
     optionsSchema: [
       { key: 'onlyActive', label: 'Somente situação ATIVA', default: true, type: 'boolean' },
@@ -87,11 +87,11 @@ export class ReceitaLocal extends Connector {
   };
 
   available() {
-    try { return !!getDb().prepare('SELECT 1 FROM rf_estabelecimentos LIMIT 1').get(); } catch { return false; }
+    try { return !!getRfDb()?.prepare('SELECT 1 FROM rf_estabelecimentos LIMIT 1').get(); } catch { return false; }
   }
 
-  async search(q, loc, { limit = 200 } = {}) {
-    if (!this.available()) throw new ConnectorError('Base da Receita ainda não importada (npm run import:receita)', { code: 'not_configured' });
+  async search(q, loc, { limit = 1000 } = {}) {
+    if (!this.available()) { const st = rfStatus(); throw new ConnectorError(st.state === 'downloading' ? 'Base da Receita ainda está sendo baixada — tente em alguns minutos' : st.message, { code: 'not_configured' }); }
     const where = [], args = [];
     const useFts = !!(q.name || (q.terms && !q.segment?.cnae?.length));
     if (this.options.onlyActive !== false && q.filters?.status !== 'todas') where.push("e.situacao = '02'");
@@ -118,14 +118,14 @@ export class ReceitaLocal extends Connector {
       sql = `SELECT e.* FROM rf_estabelecimentos e ${where.length ? 'WHERE ' + where.join(' AND ') : ''} LIMIT ?`;
     }
     args.push(limit);
-    const rows = getDb().prepare(sql).all(...args);
+    const rows = getRfDb().prepare(sql).all(...args);
     return rows.map((r) => this.toCompany(r));
   }
 
   toCompany(r) {
-    const desc = r.cnae_principal ? getDb().prepare('SELECT descricao FROM rf_cnaes WHERE codigo = ?').get(r.cnae_principal)?.descricao : null;
+    const desc = r.cnae_principal ? getRfDb().prepare('SELECT descricao FROM rf_cnaes WHERE codigo = ?').get(r.cnae_principal)?.descricao : null;
     return this.builder(r.cnpj).cnpj(r.cnpj)
-      .name(titleCase(r.nome_fantasia) || titleCase(r.razao_social)).set('legal_name', r.razao_social)
+      .name(titleCase(r.nome_fantasia) || titleCase(String(r.razao_social || '').replace(/^[\d.\s]+/, '').replace(/\s\d{11}$/, ''))).set('legal_name', r.razao_social)
       .address({ street: titleCase(r.logradouro), number: r.numero, complement: r.complemento, district: titleCase(r.bairro), city: titleCase(r.municipio_nome), state: r.uf, cep: r.cep })
       .phone(r.telefone1).phone(r.telefone2).email(r.email)
       .set('cnae', r.cnae_principal).category(desc)
@@ -138,13 +138,13 @@ export class ReceitaLocal extends Connector {
 
   async lookupCnpj(cnpj) {
     if (!this.available()) return null;
-    const r = getDb().prepare('SELECT * FROM rf_estabelecimentos WHERE cnpj = ?').get(onlyDigits(cnpj));
+    const r = getRfDb().prepare('SELECT * FROM rf_estabelecimentos WHERE cnpj = ?').get(onlyDigits(cnpj));
     return r ? this.toCompany(r) : null;
   }
   async enrich(c) { return c.cnpj ? this.lookupCnpj(c.cnpj) : null; }
   async test() {
-    const n = this.available() ? getDb().prepare('SELECT count(*) n FROM rf_estabelecimentos').get().n : 0;
-    return { ok: n > 0, message: n ? `${n.toLocaleString('pt-BR')} estabelecimentos importados` : 'Base vazia — rode npm run import:receita' };
+    const st = rfStatus();
+    return { ok: st.state === 'ready', message: st.state === 'ready' ? `${st.count.toLocaleString('pt-BR')} estabelecimentos (${st.ufs || 'base local'}, ${st.mes || ''})` : st.message };
   }
 }
 

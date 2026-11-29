@@ -1,0 +1,45 @@
+# Gera, todo mês, a base gratuita da Receita Federal usada pelo Busca (fonte "receita_local"):
+# baixa os dados abertos do CNPJ, separa as empresas ATIVAS das UFs escolhidas nos segmentos do Busca
+# e publica o arquivo rf.db.gz como release "receita-dados". O servidor baixa esse arquivo ao iniciar (RF_DATA_URL).
+name: Base da Receita Federal
+
+on:
+  workflow_dispatch:
+    inputs:
+      ufs:
+        description: 'UFs separadas por vírgula (ex.: GO,DF)'
+        default: 'GO'
+  schedule:
+    - cron: '17 6 20 * *'   # todo dia 20, depois da publicação mensal da Receita
+  push:
+    branches: [main]
+    paths: ['.github/workflows/receita.yml', 'scripts/fetch-receita.js', 'scripts/import-receita.js']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Baixar dados abertos do CNPJ
+        run: node scripts/fetch-receita.js --dest=rfzip
+      - name: Filtrar UFs e segmentos do Busca
+        run: |
+          UFS="${{ github.event.inputs.ufs || 'GO' }}"
+          node --disable-warning=ExperimentalWarning scripts/import-receita.js --dir=rfzip --uf="$UFS" --cnaes=taxonomia --mes="$(cat rfzip/MES)" --out=rf.db
+          ls -lh rf.db
+          gzip -9 -c rf.db > rf.db.gz
+          ls -lh rf.db.gz
+      - name: Publicar release receita-dados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view receita-dados >/dev/null 2>&1 || gh release create receita-dados --title "Base da Receita Federal" --notes "Gerada automaticamente pelo workflow Base da Receita Federal."
+          gh release upload receita-dados rf.db.gz --clobber
+          gh release edit receita-dados --notes "Mês $(cat rfzip/MES) · UFs ${{ github.event.inputs.ufs || 'GO' }} · atualizado em $(date -u +%Y-%m-%dT%H:%MZ)"

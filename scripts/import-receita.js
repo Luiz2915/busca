@@ -3,7 +3,7 @@
 //
 // 1. Baixe os arquivos do mês em https://arquivos.receitafederal.gov.br/dados/cnpj/dados_abertos_cnpj/
 //    (Estabelecimentos0..9.zip, Empresas0..9.zip, Municipios.zip, Cnaes.zip)
-// 2. npm run import:receita -- --dir=/caminho/dos/arquivos [--uf=GO,DF] [--todas-situacoes]
+// 2. npm run import:receita -- --dir=/caminho/dos/arquivos [--uf=GO,DF] [--todas-situacoes] [--out=data/rf.db]
 //
 // Aceita .zip (usa o utilitário `unzip` do sistema) ou os CSVs já extraídos
 // (*ESTABELE*, *EMPRECSV*, *MUNICCSV*, *CNAECSV*). Codificação latin1, separador ";".
@@ -11,14 +11,21 @@ import { readdirSync, createReadStream, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { getDb } from '../src/db/index.js';
+import { openRfForWrite, RF_FILE } from '../src/db/rf.js';
 import { norm } from '../src/core/text.js';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v ?? true]; }));
 if (!args.dir) { console.error('Uso: npm run import:receita -- --dir=/caminho [--uf=GO,SP] [--todas-situacoes]'); process.exit(1); }
 const UFS = args.uf ? new Set(String(args.uf).toUpperCase().split(',')) : null;
 const ONLY_ACTIVE = !args['todas-situacoes'];
-const db = getDb();
+// --cnaes=taxonomia → só os segmentos que o Busca conhece (principal ou secundário); --cnaes=1412602,9602501 → lista própria
+let CNAES = null;
+if (args.cnaes === 'taxonomia') {
+  const { SEGMENTS } = await import('../src/search/taxonomy.js');
+  CNAES = new Set(SEGMENTS.flatMap((s) => s.cnae || []));
+} else if (args.cnaes) CNAES = new Set(String(args.cnaes).split(','));
+const cnaeOk = (p, sec) => !CNAES || CNAES.has(p) || (sec && sec.split(',').some((c) => CNAES.has(c)));
+const db = openRfForWrite(args.out || RF_FILE);
 
 const files = readdirSync(args.dir).map((f) => join(args.dir, f)).filter((f) => statSync(f).isFile());
 const pick = (re) => files.filter((f) => re.test(basename(f).toUpperCase())).sort();
@@ -92,6 +99,7 @@ await each(/ESTABELE/, (r) => {
   const [bas, ord, dv, mf, fant, sit, , , , , ini, cnae, cnae2, tlog, log, num, comp, bairro, cep, uf, munc, d1, t1, d2, t2, , , email] = r;
   if (UFS && !UFS.has(uf)) return;
   if (ONLY_ACTIVE && sit !== '02') return;
+  if (!cnaeOk(cnae, cnae2)) return;
   const nomeMun = mun.get(munc) || null;
   insEst.run(bas + ord + dv, bas, mf === '1' ? 1 : 0, fant || null, sit, ini || null, cnae || null, cnae2 || null,
     [tlog, log].filter(Boolean).join(' ') || null, num || null, comp || null, bairro || null, cep || null, uf || null, munc || null, nomeMun,
@@ -111,4 +119,7 @@ db.exec('DELETE FROM rf_fts');
 db.exec(`INSERT INTO rf_fts (cnpj, nome, bairro, cnaes)
   SELECT cnpj, COALESCE(nome_fantasia, '') || ' ' || COALESCE(razao_social, ''), COALESCE(bairro, ''), COALESCE(cnae_principal, '') || ' ' || COALESCE(cnaes_secundarios, '')
   FROM rf_estabelecimentos`);
+db.prepare('INSERT OR REPLACE INTO rf_meta (k, v) VALUES (?, ?)').run('ufs', UFS ? [...UFS].join(',') : 'BR');
+if (args.mes) db.prepare('INSERT OR REPLACE INTO rf_meta (k, v) VALUES (?, ?)').run('mes', String(args.mes));
+db.close();
 console.log(`✓ Concluído em ${Math.round((Date.now() - t0) / 1000)}s`);
