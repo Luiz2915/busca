@@ -1,0 +1,52 @@
+{
+  "id": "compras_gov_fornecedores",
+  "name": "Compras.gov.br — Fornecedores (Dados Abertos)",
+  "category": "public_data",
+  "status": "beta",
+  "type": "rest_json",
+  "description": "Fornecedores cadastrados no SICAF/Compras.gov.br, filtrados pelo CNAE do segmento pesquisado. Útil para achar empresas que vendem para o governo.",
+  "docsUrl": "https://dadosabertos.compras.gov.br/swagger-ui/index.html",
+  "defaultEnabled": true,
+  "auth": [],
+  "capabilities": [
+    "search"
+  ],
+  "rateLimit": {
+    "rps": 1
+  },
+  "returns": [
+    "cnpj"
+  ],
+  "terms": "Dados abertos do Governo Federal.",
+  "_comment": "Confira nomes de parâmetros no Swagger oficial; o mapeamento usa alternativas para tolerar variações.",
+  "request": {
+    "method": "GET",
+    "url": "https://dadosabertos.compras.gov.br/modulo-fornecedor/1_consultarFornecedor",
+    "query": {
+      "pagina": "{{page}}",
+      "tamanhoPagina": "100",
+      "codigoCnae": "{{cnae}}",
+      "ativo": "true",
+      "ufSigla": "{{state}}"
+    }
+  },
+  "pagination": {
+    "type": "page",
+    "start": 1,
+    "maxPages": 2
+  },
+  "response": {
+    "items": "resultado[]",
+    "id": "cnpj|cpfCnpj",
+    "fields": {
+      "name": "nomeRazaoSocialFornecedor|razaoSocial|nome",
+      "legal_name": "nomeRazaoSocialFornecedor|razaoSocial",
+      "cnpj": "cnpj|cpfCnpj",
+      "city": "nomeMunicipio|municipio",
+      "state": "ufSigla|uf",
+      "category": "nomeCnae|descricaoCnae",
+      "email": "email",
+      "phone": "telefone"
+    }
+  }
+}

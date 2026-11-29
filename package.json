@@ -1,0 +1,18 @@
+{
+  "name": "busca",
+  "version": "1.0.0",
+  "description": "Busca — plataforma inteligente de pesquisa de empresas e contatos comerciais",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=22.5.0" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "import:receita": "node --disable-warning=ExperimentalWarning scripts/import-receita.js",
+    "import:ibge": "node --disable-warning=ExperimentalWarning scripts/import-ibge.js",
+    "maintenance": "node --disable-warning=ExperimentalWarning scripts/maintenance.js"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

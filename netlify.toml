@@ -1,0 +1,30 @@
+# Netlify hospeda só a interface (pasta public/). A API do Busca roda num servidor Node
+# (ex.: Render — veja render.yaml) e o Netlify repassa /api/* para ele, no mesmo domínio
+# (assim o login por cookie continua funcionando).
+#
+# >>> TROQUE "SEU-BACKEND.onrender.com" pelo endereço real do seu servidor <<<
+
+[build]
+  publish = "public"
+  command = ""
+
+# API → servidor Node
+[[redirects]]
+  from = "/api/*"
+  to = "https://SEU-BACKEND.onrender.com/api/:splat"
+  status = 200
+  force = true
+  headers = { X-From = "netlify" }
+
+# Aplicação de página única: qualquer rota volta para o index.html (corrige o "Page not found")
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"

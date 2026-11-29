@@ -1,0 +1,78 @@
+{
+  "id": "linkedin",
+  "name": "LinkedIn (parceria oficial)",
+  "category": "social",
+  "status": "requires_partnership",
+  "type": "rest_json",
+  "description": "Dados de páginas de empresas exigem participação em programa de parceiros do LinkedIn (Marketing/Community Management API). Não há busca pública aberta.",
+  "docsUrl": "https://learn.microsoft.com/linkedin/",
+  "defaultEnabled": false,
+  "terms": "Integração somente mediante contrato ou autorização formal da fonte. Não há coleta automatizada (scraping) de páginas sem permissão.",
+  "auth": [
+    {
+      "key": "LINKEDIN_API_KEY",
+      "label": "Token OAuth do app aprovado",
+      "secret": true
+    }
+  ],
+  "options": [
+    {
+      "key": "base_url",
+      "label": "URL base da API (fornecida pelo parceiro)",
+      "default": ""
+    }
+  ],
+  "capabilities": [
+    "search"
+  ],
+  "rateLimit": {
+    "rps": 1
+  },
+  "request": {
+    "method": "GET",
+    "url": "{{opt.base_url}}/search",
+    "headers": {
+      "Authorization": "Bearer {{cred.LINKEDIN_API_KEY}}"
+    },
+    "query": {
+      "q": "{{query}}",
+      "cidade": "{{city}}",
+      "uf": "{{state}}",
+      "bairro": "{{district}}",
+      "cep": "{{cep}}",
+      "cnae": "{{cnae}}",
+      "page": "{{page}}"
+    }
+  },
+  "pagination": {
+    "type": "page",
+    "start": 1,
+    "maxPages": 3
+  },
+  "response": {
+    "items": "data[]|results[]|items[]|empresas[]",
+    "id": "id|cnpj",
+    "url": "url|link",
+    "fields": {
+      "name": "nome_fantasia|nomeFantasia|fantasia|name|nome|razao_social|razaoSocial",
+      "legal_name": "razao_social|razaoSocial|legal_name",
+      "cnpj": "cnpj|CNPJ|documento",
+      "phone": "telefones[]|telefone|phones[]|phone|contato.telefone",
+      "whatsapp": "whatsapp|celular_whatsapp",
+      "email": "emails[]|email|contato.email",
+      "website": "site|website|url_site",
+      "street": "endereco.logradouro|logradouro|address.street",
+      "number": "endereco.numero|numero",
+      "district": "endereco.bairro|bairro",
+      "city": "endereco.municipio|municipio|cidade|city",
+      "state": "endereco.uf|uf|estado|state",
+      "cep": "endereco.cep|cep|zip",
+      "category": "atividade_principal.descricao|cnae_descricao|categoria|category",
+      "instagram": "instagram|redes_sociais.instagram",
+      "facebook": "facebook|redes_sociais.facebook",
+      "lat": "latitude|lat",
+      "lng": "longitude|lng|lon"
+    }
+  },
+  "_comment": "Modelo: ajuste request/response ao contrato da API do parceiro e mude status para 'stable'."
+}

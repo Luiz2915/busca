@@ -1,0 +1,75 @@
+{
+  "id": "ckan_dados_abertos",
+  "name": "Portais de dados abertos (CKAN) — estaduais e municipais",
+  "category": "public_data",
+  "status": "beta",
+  "type": "rest_json",
+  "description": "Consulta conjuntos de dados em portais CKAN (ex.: alvarás de funcionamento, cadastros de estabelecimentos de prefeituras e estados). Configure a URL do portal e o resource_id do conjunto.",
+  "docsUrl": "https://docs.ckan.org/en/latest/api/",
+  "defaultEnabled": false,
+  "auth": [
+    {
+      "key": "CKAN_API_TOKEN",
+      "label": "Token (somente se o portal exigir)",
+      "required": false,
+      "secret": true
+    }
+  ],
+  "options": [
+    {
+      "key": "base_url",
+      "label": "URL do portal CKAN (ex.: https://dados.prefeitura.sp.gov.br)",
+      "default": ""
+    },
+    {
+      "key": "resource_id",
+      "label": "resource_id do conjunto de dados",
+      "default": ""
+    }
+  ],
+  "capabilities": [
+    "search"
+  ],
+  "rateLimit": {
+    "rps": 2
+  },
+  "request": {
+    "method": "GET",
+    "url": "{{opt.base_url}}/api/3/action/datastore_search",
+    "headers": {
+      "Authorization": "{{cred.CKAN_API_TOKEN}}"
+    },
+    "query": {
+      "resource_id": "{{opt.resource_id}}",
+      "q": "{{query}}",
+      "limit": "100",
+      "offset": "{{offset}}"
+    }
+  },
+  "pagination": {
+    "type": "offset",
+    "start": 0,
+    "pageSize": 100,
+    "maxPages": 3
+  },
+  "response": {
+    "items": "result.records[]",
+    "id": "_id",
+    "fields": {
+      "name": "nome_fantasia|NOME_FANTASIA|nm_fantasia|razao_social|RAZAO_SOCIAL|nome|NOME|estabelecimento",
+      "legal_name": "razao_social|RAZAO_SOCIAL|nm_razao_social",
+      "cnpj": "cnpj|CNPJ|nr_cnpj|cpf_cnpj",
+      "street": "logradouro|LOGRADOURO|endereco|ENDERECO",
+      "number": "numero|NUMERO",
+      "district": "bairro|BAIRRO|nm_bairro",
+      "city": "municipio|MUNICIPIO|cidade",
+      "state": "uf|UF",
+      "cep": "cep|CEP",
+      "phone": "telefone|TELEFONE|fone",
+      "email": "email|EMAIL",
+      "category": "atividade|ATIVIDADE|descricao_cnae|ds_atividade|cnae_descricao",
+      "lat": "latitude|LATITUDE|lat",
+      "lng": "longitude|LONGITUDE|lon"
+    }
+  }
+}

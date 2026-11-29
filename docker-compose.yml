@@ -1,0 +1,20 @@
+services:
+  busca:
+    build: .
+    ports: ["3000:3000"]
+    env_file: .env
+    volumes:
+      - busca-data:/data
+      - ./receita:/receita:ro   # coloque aqui os .zip da Receita para: docker compose run --rm busca node scripts/import-receita.js --dir=/receita
+    restart: unless-stopped
+
+  # manutenção diária: retenção por fonte, limpeza de cache e sessões
+  maintenance:
+    build: .
+    env_file: .env
+    volumes: [busca-data:/data]
+    entrypoint: ["/bin/sh", "-c", "while true; do node --disable-warning=ExperimentalWarning scripts/maintenance.js; sleep 86400; done"]
+    restart: unless-stopped
+
+volumes:
+  busca-data:

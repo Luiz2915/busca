@@ -1,0 +1,27 @@
+# Servidor da API do Busca no Render (Blueprint: New → Blueprint → selecione o repositório).
+# Depois copie a URL gerada (ex.: https://busca-api.onrender.com) para o netlify.toml.
+services:
+  - type: web
+    name: busca-api
+    runtime: node
+    plan: free               # para guardar os dados: plan starter + bloco disk abaixo
+    buildCommand: "echo sem dependencias"
+    startCommand: "node --disable-warning=ExperimentalWarning src/server.js"
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.12.0"
+      - key: DATA_DIR
+        value: data
+      - key: BUSCA_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: PUBLIC_REGISTRATION
+        value: "true"
+    # disk:                 # disponível só em planos pagos
+    #   name: busca-data
+    #   mountPath: /data      # (e DATA_DIR=/data)
+    #   sizeGB: 5

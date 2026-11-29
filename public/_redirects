@@ -1,0 +1,4 @@
+# Reserva caso o netlify.toml não seja lido (ex.: deploy arrastando só a pasta public/).
+# Troque SEU-BACKEND.onrender.com pelo endereço do servidor da API.
+/api/*  https://SEU-BACKEND.onrender.com/api/:splat  200!
+/*      /index.html                                  200

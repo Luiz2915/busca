@@ -1,0 +1,32 @@
+{
+  "id": "associacoes_comerciais",
+  "name": "Associações comerciais, sindicatos e entidades (schema.org)",
+  "category": "directory",
+  "status": "beta",
+  "type": "jsonld_directory",
+  "description": "Diretórios de associados de ACEs, CDLs, sindicatos patronais e entidades setoriais que publicam schema.org. Configure as URLs das listas de associados.",
+  "defaultEnabled": false,
+  "auth": [],
+  "options": [
+    {
+      "key": "urls",
+      "label": "URLs de listagem (uma por linha)",
+      "default": [],
+      "type": "list"
+    }
+  ],
+  "capabilities": [
+    "search"
+  ],
+  "rateLimit": {
+    "rps": 0.5,
+    "burst": 1
+  },
+  "returns": [
+    "phone",
+    "email",
+    "website",
+    "socials"
+  ],
+  "terms": "Use somente em sites cujos termos permitam a coleta; o robots.txt é verificado antes de cada acesso."
+}

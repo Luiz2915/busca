@@ -1,0 +1,32 @@
+{
+  "id": "diretorios_jsonld",
+  "name": "Guias comerciais regionais (schema.org)",
+  "category": "directory",
+  "status": "beta",
+  "type": "jsonld_directory",
+  "description": "Lê páginas de listagem de guias e diretórios comerciais que publicam dados estruturados schema.org (LocalBusiness). Informe as URLs nas opções — use {{query}} e {{city}} como variáveis. Respeita robots.txt.",
+  "defaultEnabled": false,
+  "auth": [],
+  "options": [
+    {
+      "key": "urls",
+      "label": "URLs de listagem (uma por linha)",
+      "default": [],
+      "type": "list"
+    }
+  ],
+  "capabilities": [
+    "search"
+  ],
+  "rateLimit": {
+    "rps": 0.5,
+    "burst": 1
+  },
+  "returns": [
+    "phone",
+    "email",
+    "website",
+    "socials"
+  ],
+  "terms": "Use somente em sites cujos termos permitam a coleta; o robots.txt é verificado antes de cada acesso."
+}

@@ -1,0 +1,94 @@
+import { Connector, ConnectorError } from '../base.js';
+
+const OSM_TERMS = 'Dados © colaboradores do OpenStreetMap, licença ODbL. Exige atribuição e compartilhamento pela mesma licença de bases derivadas.';
+
+function osmToCompany(b, tags) {
+  const t = tags || {};
+  b.name(t.name || t.brand || t['name:pt'])
+    .set('legal_name', t['official_name'] || t['operator'])
+    .set('description', t.description)
+    .set('opening_hours', t.opening_hours)
+    .cnpj(t['ref:vatin']?.replace(/^BR/i, '') || t['ref:CNPJ'] || t['cnpj']);
+  b.address({
+    street: t['addr:street'], number: t['addr:housenumber'], complement: t['addr:unit'],
+    district: t['addr:suburb'] || t['addr:neighbourhood'] || t['addr:district'],
+    city: t['addr:city'], state: t['addr:state'], cep: t['addr:postcode'],
+  });
+  for (const k of ['phone', 'contact:phone', 'telephone', 'contact:mobile', 'mobile']) if (t[k]) b.phone(t[k]);
+  for (const k of ['contact:whatsapp', 'whatsapp']) if (t[k]) b.phone(t[k], { whatsapp: 'confirmed' });
+  for (const k of ['email', 'contact:email']) if (t[k]) b.email(t[k]);
+  for (const k of ['website', 'contact:website', 'url']) if (t[k]) b.url(t[k]);
+  for (const n of ['instagram', 'facebook', 'linkedin', 'youtube', 'tiktok', 'twitter']) if (t['contact:' + n] || t[n]) b.social(n, t['contact:' + n] || t[n]);
+  b.category([t.amenity, t.shop, t.office, t.craft, t.healthcare, t.tourism, t.leisure].filter(Boolean));
+  return b;
+}
+
+export class Overpass extends Connector {
+  static meta = {
+    id: 'osm_overpass', name: 'OpenStreetMap (Overpass API)', category: 'maps',
+    description: 'Estabelecimentos mapeados no OpenStreetMap, com telefone, site, e-mail e redes sociais quando cadastrados pela comunidade. Gratuito, sem chave.',
+    docsUrl: 'https://wiki.openstreetmap.org/wiki/Overpass_API', auth: [],
+    capabilities: ['search'], rateLimit: { rps: 0.5, burst: 1 }, defaultEnabled: true,
+    returns: ['phone', 'website', 'email', 'socials', 'hours'], terms: OSM_TERMS,
+    optionsSchema: [{ key: 'endpoint', label: 'Endpoint Overpass', default: 'https://overpass-api.de/api/interpreter' }],
+  };
+
+  buildQuery(q, loc, limit) {
+    let area;
+    if (loc?.bbox) area = `(${loc.bbox.join(',')})`;
+    else if (loc?.lat != null) area = `(around:${Math.min(loc.radius_m || 5000, 25000)},${loc.lat},${loc.lng})`;
+    else throw new ConnectorError('Overpass precisa de uma localização (cidade, bairro ou CEP)', { code: 'needs_location' });
+    const esc = (s) => String(s).replace(/[\\"]/g, '\\$&').replace(/[.*+?^${}()|[\]]/g, '.');
+    const sel = [];
+    for (const [k, v] of q.segment?.osm || []) sel.push(v === '*' ? `nwr["${k}"]["name"]${area};` : `nwr["${k}"="${v}"]${area};`);
+    const text = q.name || (!q.segment ? q.terms : null);
+    if (text) sel.push(`nwr["name"~"${esc(text)}",i]${area};`);
+    for (const p of [...(q.products || []), ...(q.services || [])]) sel.push(`nwr["name"~"${esc(p)}",i]${area};`);
+    if (!sel.length) throw new ConnectorError('Informe um segmento ou palavra-chave', { code: 'needs_terms' });
+    return `[out:json][timeout:25];(${sel.join('')});out center tags ${limit};`;
+  }
+
+  async search(q, loc, { limit = 200 } = {}) {
+    const data = await this.http.post(this.options.endpoint || 'https://overpass-api.de/api/interpreter',
+      new URLSearchParams({ data: this.buildQuery(q, loc, limit) }),
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 40000 });
+    return (data?.elements || []).filter((e) => e.tags?.name).map((e) => {
+      const b = this.builder(`${e.type}/${e.id}`, `https://www.openstreetmap.org/${e.type}/${e.id}`);
+      if (loc?.ddd) b.extra('ddd', loc.ddd);
+      osmToCompany(b, e.tags);
+      b.geo(e.lat ?? e.center?.lat, e.lon ?? e.center?.lon);
+      if (!b.c.address.city && loc?.city) b.address({ city: loc.city, state: loc.state });
+      return b.build();
+    });
+  }
+}
+
+export class Nominatim extends Connector {
+  static meta = {
+    id: 'osm_nominatim', name: 'OpenStreetMap (Nominatim) — geocodificação', category: 'reference',
+    description: 'Converte cidade, bairro ou endereço em coordenadas e área de busca. Política de uso: no máximo 1 requisição/segundo, com identificação.',
+    docsUrl: 'https://operations.osmfoundation.org/policies/nominatim/', auth: [],
+    capabilities: ['geocode'], rateLimit: { rps: 1, burst: 1 }, defaultEnabled: true, terms: OSM_TERMS,
+    optionsSchema: [{ key: 'endpoint', label: 'Endpoint (use instância própria em produção)', default: 'https://nominatim.openstreetmap.org' }],
+  };
+  async geocode(text) {
+    const base = this.options.endpoint || 'https://nominatim.openstreetmap.org';
+    const r = await this.http.get(`${base}/search`, { query: { q: text, format: 'jsonv2', countrycodes: 'br', limit: 1, addressdetails: 1, 'accept-language': 'pt-BR' } });
+    const x = r?.[0];
+    if (!x) return null;
+    const bb = x.boundingbox?.map(Number); // [s, n, w, e]
+    return {
+      lat: Number(x.lat), lng: Number(x.lon), label: x.display_name,
+      bbox: bb ? [bb[0], bb[2], bb[1], bb[3]] : null,
+      city: x.address?.city || x.address?.town || x.address?.municipality || x.address?.village,
+      district: x.address?.suburb || x.address?.neighbourhood, cep: x.address?.postcode,
+      state_name: x.address?.state, kind: x.addresstype || x.type,
+    };
+  }
+  async test() {
+    const g = await this.geocode('Goiânia, GO');
+    return { ok: !!g, message: g ? `OK — ${g.label}` : 'Sem resultado' };
+  }
+}
+
+export default Overpass;

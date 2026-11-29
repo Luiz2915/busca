@@ -1,0 +1,205 @@
+import { Router, HttpError, readBody, send, sse } from '../http/server-kit.js';
+import { getDb, json } from '../db/index.js';
+import * as auth from '../auth/index.js';
+import { listConnectors, updateConnectorSettings, instantiate, loadConnectors, connectorLoadErrors } from '../connectors/registry.js';
+import { parseQuery } from '../search/parser.js';
+import { publicTaxonomy } from '../search/taxonomy.js';
+import { startSearch, getJob, searchSnapshot } from '../search/orchestrator.js';
+import { getCompany, saveCompanyData } from '../services/companies.js';
+import { mergeTwo, finalize } from '../search/merge.js';
+import { flags } from '../core/model.js';
+import * as lists from '../services/lists.js';
+import { audit } from '../services/audit.js';
+import { normalizePhone } from '../core/phone.js';
+import { onlyDigits, domainOf } from '../core/text.js';
+
+export const router = new Router();
+const PUBLIC = new Set(['POST /api/auth/register', 'POST /api/auth/login', 'GET /api/health']);
+
+export async function handleApi(req, res, url) {
+  const m = router.match(req.method, url.pathname);
+  if (!m) throw new HttpError(404, 'Rota não encontrada');
+  const ctx = { req, res, url, params: m.params, query: Object.fromEntries(url.searchParams) };
+  if (!PUBLIC.has(`${req.method} ${url.pathname}`)) {
+    ctx.user = auth.authenticate(req);
+    if (!ctx.user) throw new HttpError(401, 'Faça login para continuar');
+    // proteção CSRF para sessões por cookie: exige cabeçalho próprio em métodos que alteram estado
+    if (ctx.user.via !== 'api_key' && req.method !== 'GET' && req.headers['x-requested-with'] !== 'busca') throw new HttpError(403, 'Cabeçalho X-Requested-With ausente');
+  }
+  if (['POST', 'PUT', 'PATCH'].includes(req.method)) ctx.body = await readBody(req);
+  for (const h of m.route.handlers) {
+    const r = await h(ctx);
+    if (res.headersSent || res.writableEnded) return;
+    if (r !== undefined) return send(res, 200, r);
+  }
+}
+
+const admin = ({ user }) => { if (user.role !== 'admin') throw new HttpError(403, 'Apenas administradores'); };
+const intParam = (v) => { const n = Number(v); if (!Number.isInteger(n)) throw new HttpError(400, 'ID inválido'); return n; };
+
+// ───────── Saúde e autenticação ─────────
+router.get('/api/health', () => ({ ok: true, version: '1.0.0', time: new Date().toISOString() }));
+
+router.post('/api/auth/register', ({ body, res }) => {
+  const u = auth.register(body);
+  const s = auth.createSession({ ...u });
+  send(res, 201, { user: s.user }, { 'Set-Cookie': auth.sessionCookie(s.token, s.expires) });
+});
+router.post('/api/auth/login', ({ body, res }) => {
+  const s = auth.login(body);
+  send(res, 200, { user: s.user }, { 'Set-Cookie': auth.sessionCookie(s.token, s.expires) });
+});
+router.post('/api/auth/logout', ({ req, res }) => { auth.logout(req); send(res, 200, { ok: true }, { 'Set-Cookie': auth.clearCookie() }); });
+router.get('/api/me', ({ user }) => {
+  const db = getDb();
+  const org = db.prepare('SELECT * FROM orgs WHERE id = ?').get(user.org_id);
+  const used = db.prepare("SELECT count(*) n FROM searches WHERE org_id = ? AND created_at >= date('now', 'start of month')").get(user.org_id).n;
+  return { user, org: { id: org.id, name: org.name, monthly_search_limit: org.monthly_search_limit, searches_this_month: used } };
+});
+
+// ───────── Chaves de API ─────────
+router.get('/api/api-keys', ({ user }) => getDb().prepare('SELECT id, name, prefix, last_used_at, created_at FROM api_keys WHERE org_id = ?').all(user.org_id));
+router.post('/api/api-keys', ({ user, body }) => ({ key: auth.createApiKey(user, body.name), note: 'Guarde esta chave: ela não será exibida novamente.' }));
+router.delete('/api/api-keys/:id', ({ user, params }) => { getDb().prepare('DELETE FROM api_keys WHERE id = ? AND org_id = ?').run(intParam(params.id), user.org_id); return { ok: true }; });
+
+// ───────── Conectores (fontes de dados) ─────────
+router.get('/api/connectors', ({ user }) => ({ connectors: listConnectors(user.org_id), loadErrors: connectorLoadErrors() }));
+router.put('/api/connectors/:id', admin, ({ user, params, body }) => {
+  const r = updateConnectorSettings(user.org_id, params.id, body);
+  if (!r) throw new HttpError(404, 'Conector não encontrado');
+  audit(user.org_id, user.id, 'connector.update', { id: params.id, enabled: body.enabled, credentials: body.credentials ? Object.keys(body.credentials) : undefined });
+  return r;
+});
+router.post('/api/connectors/:id/test', admin, async ({ user, params }) => {
+  const c = instantiate(user.org_id, params.id);
+  if (!c) throw new HttpError(404, 'Conector não encontrado');
+  try { return await c.test(); } catch (e) { return { ok: false, message: e.message }; }
+});
+router.post('/api/connectors/reload', admin, async ({ user }) => {
+  const r = await loadConnectors();
+  audit(user.org_id, user.id, 'connector.reload', r);
+  return r;
+});
+
+// ───────── Pesquisa ─────────
+router.get('/api/taxonomy', () => publicTaxonomy());
+router.post('/api/parse', ({ body }) => parseQuery(body.q || '', body.overrides || {}));
+
+router.post('/api/searches', async ({ user, body, res, query }) => {
+  const db = getDb();
+  const org = db.prepare('SELECT monthly_search_limit FROM orgs WHERE id = ?').get(user.org_id);
+  const used = db.prepare("SELECT count(*) n FROM searches WHERE org_id = ? AND created_at >= date('now', 'start of month')").get(user.org_id).n;
+  if (used >= org.monthly_search_limit) throw new HttpError(429, 'Limite mensal de pesquisas atingido');
+  if (!body.q?.trim() && !body.overrides) throw new HttpError(400, 'Digite o que deseja pesquisar');
+  const job = startSearch({ orgId: user.org_id, userId: user.id, text: body.q || '', overrides: body.overrides, sources: body.sources, limit: body.limit, enrich: body.enrich });
+  if (query.wait === 'true' || body.wait) {
+    await new Promise((r) => job.on('event', (ev) => (ev.type === 'done' || ev.type === 'error') && r()));
+    return send(res, 200, searchSnapshot(user.org_id, job.id));
+  }
+  send(res, 202, { id: job.id, status: job.status });
+});
+router.get('/api/searches', ({ user, query }) => getDb().prepare(`SELECT id, query_text, status, result_count, created_at, finished_at FROM searches
+  WHERE org_id = ? ORDER BY created_at DESC LIMIT ?`).all(user.org_id, Math.min(Number(query.limit) || 50, 200)));
+router.get('/api/searches/:id', ({ user, params }) => {
+  const s = searchSnapshot(user.org_id, params.id);
+  if (!s) throw new HttpError(404, 'Pesquisa não encontrada');
+  return s;
+});
+router.post('/api/searches/:id/cancel', ({ user, params }) => {
+  const j = getJob(params.id);
+  if (!j || j.orgId !== user.org_id) throw new HttpError(404, 'Pesquisa não está em andamento');
+  j.cancel();
+  return { ok: true };
+});
+router.get('/api/searches/:id/events', ({ user, params, res, req }) => {
+  const j = getJob(params.id);
+  const stream = sse(res);
+  if (!j || j.orgId !== user.org_id) {
+    const s = searchSnapshot(user.org_id, params.id);
+    stream.send(s ? 'done' : 'error', s ? { count: s.results.length, stats: s.stats } : { message: 'Pesquisa não encontrada' });
+    return stream.close();
+  }
+  for (const ev of j.events) stream.send(ev.type, ev.data);
+  if (j.status === 'done' || j.status === 'error' || j.status === 'cancelled') return stream.close();
+  const on = (ev) => { stream.send(ev.type, ev.data); if (ev.type === 'done' || ev.type === 'error') { j.off('event', on); stream.close(); } };
+  j.on('event', on);
+  req.on('close', () => j.off('event', on));
+});
+router.get('/api/searches/:id/export', ({ user, params, res, query }) => {
+  const s = searchSnapshot(user.org_id, params.id);
+  if (!s) throw new HttpError(404, 'Pesquisa não encontrada');
+  audit(user.org_id, user.id, 'search.export', { id: params.id, count: s.results.length });
+  if (query.format === 'json') return send(res, 200, s.results, { 'Content-Disposition': `attachment; filename="busca-${params.id.slice(0, 8)}.json"` });
+  send(res, 200, lists.toCsv(s.results), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="busca-${params.id.slice(0, 8)}.csv"` });
+});
+
+// ───────── Empresas ─────────
+router.get('/api/companies/:id', ({ user, params }) => {
+  const c = getCompany(user.org_id, intParam(params.id));
+  if (!c) throw new HttpError(404, 'Empresa não encontrada');
+  const inLists = getDb().prepare('SELECT l.id, l.name, i.status FROM list_items i JOIN lists l ON l.id = i.list_id WHERE i.company_id = ?').all(c.id);
+  return { ...c, flags: flags(c), lists: inLists };
+});
+router.post('/api/companies/:id/enrich', async ({ user, params, body }) => {
+  const id = intParam(params.id);
+  let c = getCompany(user.org_id, id);
+  if (!c) throw new HttpError(404, 'Empresa não encontrada');
+  const ids = body.connectors || listConnectors(user.org_id).filter((x) => x.enabled && x.configured && x.capabilities.includes('enrich')).map((x) => x.id);
+  const report = {};
+  for (const cid of ids) {
+    const conn = instantiate(user.org_id, cid);
+    if (!conn?.enrich) continue;
+    try {
+      const r = await conn.enrich(c);
+      report[cid] = r ? 'ok' : 'sem dados';
+      if (r) c = { id, ...finalize(mergeTwo(c, r)) };
+    } catch (e) { report[cid] = 'erro: ' + e.message; }
+  }
+  saveCompanyData(user.org_id, id, c);
+  return { company: { ...c, flags: flags(c) }, report };
+});
+
+// ───────── Listas ─────────
+router.get('/api/lists', ({ user }) => lists.listLists(user.org_id));
+router.post('/api/lists', ({ user, body }) => lists.createList(user, body));
+router.get('/api/lists/:id', ({ user, params }) => {
+  const l = lists.getList(user.org_id, intParam(params.id));
+  if (!l) throw new HttpError(404, 'Lista não encontrada');
+  return l;
+});
+router.delete('/api/lists/:id', ({ user, params }) => { lists.deleteList(user.org_id, intParam(params.id)); return { ok: true }; });
+router.post('/api/lists/:id/items', ({ user, params, body }) => lists.addToList(user.org_id, intParam(params.id), body.company_ids));
+router.patch('/api/lists/:id/items/:cid', ({ user, params, body }) => { lists.updateItem(user.org_id, intParam(params.id), intParam(params.cid), body); return { ok: true }; });
+router.delete('/api/lists/:id/items/:cid', ({ user, params }) => { lists.removeFromList(user.org_id, intParam(params.id), intParam(params.cid)); return { ok: true }; });
+router.get('/api/lists/:id/export', ({ user, params, res, query }) => {
+  const l = lists.getList(user.org_id, intParam(params.id));
+  if (!l) throw new HttpError(404, 'Lista não encontrada');
+  audit(user.org_id, user.id, 'list.export', { id: l.id, count: l.items.length });
+  const fname = l.name.normalize('NFD').replace(/[^\w]+/g, '-').toLowerCase();
+  if (query.format === 'json') return send(res, 200, l.items, { 'Content-Disposition': `attachment; filename="${fname}.json"` });
+  send(res, 200, lists.toCsv(l.items), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${fname}.csv"` });
+});
+
+// ───────── LGPD: supressão (opt-out) ─────────
+function normSuppression(kind, value) {
+  if (kind === 'phone') return normalizePhone(value)?.e164;
+  if (kind === 'email') return String(value).trim().toLowerCase();
+  if (kind === 'cnpj') return onlyDigits(value).length === 14 ? onlyDigits(value) : null;
+  if (kind === 'domain') return domainOf(value);
+  return null;
+}
+router.get('/api/suppression', ({ user }) => getDb().prepare('SELECT * FROM suppression WHERE org_id = ? ORDER BY created_at DESC').all(user.org_id));
+router.post('/api/suppression', ({ user, body }) => {
+  const v = normSuppression(body.kind, body.value);
+  if (!v) throw new HttpError(400, 'Valor inválido para o tipo informado');
+  getDb().prepare('INSERT OR IGNORE INTO suppression (org_id, kind, value, reason) VALUES (?, ?, ?, ?)').run(user.org_id, body.kind, v, body.reason || null);
+  audit(user.org_id, user.id, 'suppression.add', { kind: body.kind });
+  return { ok: true, value: v };
+});
+router.delete('/api/suppression/:id', ({ user, params }) => { getDb().prepare('DELETE FROM suppression WHERE id = ? AND org_id = ?').run(intParam(params.id), user.org_id); return { ok: true }; });
+
+// ───────── Uso e auditoria ─────────
+router.get('/api/usage', ({ user }) => getDb().prepare(`SELECT connector_id, sum(calls) calls, sum(results) results, sum(1 - ok) errors, round(avg(ms)) avg_ms
+  FROM usage WHERE org_id = ? AND created_at >= date('now', 'start of month') GROUP BY connector_id ORDER BY calls DESC`).all(user.org_id));
+router.get('/api/audit', admin, ({ user }) => getDb().prepare('SELECT * FROM audit_log WHERE org_id = ? ORDER BY id DESC LIMIT 200').all(user.org_id).map((r) => ({ ...r, detail: json.parse(r.detail_json) })));
+
