@@ -22,23 +22,27 @@ async function propfind(path) {
 }
 
 async function download(url, file) {
-  for (let attempt = 1; attempt <= 4; attempt++) {
+  for (let attempt = 1; attempt <= 8; attempt++) {
     try {
-      let res = await fetch(url, { headers: { 'User-Agent': UA } });
-      if (res.status === 401 || res.status === 403) res = await fetch(url, { headers: { 'User-Agent': UA, Authorization: AUTH } });
+      const have = existsSync(file) ? statSync(file).size : 0;
+      const head = { 'User-Agent': UA, ...(have ? { Range: `bytes=${have}-` } : {}) };
+      let res = await fetch(url, { headers: head, signal: AbortSignal.timeout(45 * 60e3) });
+      if (res.status === 401 || res.status === 403) res = await fetch(url, { headers: { ...head, Authorization: AUTH }, signal: AbortSignal.timeout(45 * 60e3) });
+      if (res.status === 416) { console.log(`  já completo: ${file}`); return; }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const size = Number(res.headers.get('content-length')) || 0;
-      if (existsSync(file) && size && statSync(file).size === size) { console.log(`  já baixado: ${file}`); res.body?.cancel(); return; }
-      let got = 0, next = 200e6;
+      const append = res.status === 206 && have > 0;
+      const total = append ? have + Number(res.headers.get('content-length') || 0) : Number(res.headers.get('content-length') || 0);
+      let got = append ? have : 0, next = got + 200e6;
       const body = Readable.fromWeb(res.body);
-      body.on('data', (c) => { got += c.length; if (got >= next) { console.log(`  ${file}: ${(got / 1e6).toFixed(0)}/${(size / 1e6).toFixed(0)} MB`); next += 200e6; } });
-      await pipeline(body, createWriteStream(file));
+      body.on('data', (c) => { got += c.length; if (got >= next) { console.log(`  ${file}: ${(got / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`); next += 200e6; } });
+      await pipeline(body, createWriteStream(file, { flags: append ? 'a' : 'w' }));
+      if (total && statSync(file).size < total) throw new Error(`incompleto (${statSync(file).size}/${total})`);
       console.log(`  ✓ ${file} (${(statSync(file).size / 1e6).toFixed(0)} MB)`);
       return;
     } catch (e) {
-      console.warn(`  tentativa ${attempt} falhou para ${url}: ${e.message}`);
-      if (attempt === 4) throw e;
-      await new Promise((r) => setTimeout(r, 5000 * attempt));
+      console.warn(`  tentativa ${attempt} falhou para ${file}: ${e.cause?.code || ''} ${e.message}`);
+      if (attempt === 8) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(60000 * attempt, 300000)));
     }
   }
 }
@@ -72,9 +76,14 @@ const tries = [
   ['dadosabertos.rfb.gov.br', () => viaHtml('https://dadosabertos.rfb.gov.br/CNPJ/dados_abertos_cnpj/')],
 ];
 let src = null;
-const errors = [];
-for (const [name, fn] of tries) {
-  try { src = await fn(); src.name = name; break; } catch (e) { errors.push(`${name}: ${e.cause?.code || ''} ${e.message}`); console.warn(`[${name}]`, e.message, e.cause || ''); }
+let errors = [];
+const deadline = Date.now() + (Number(args.espera) || 120) * 60e3; // o servidor da Receita oscila: insiste por até 2h
+while (!src && Date.now() < deadline) {
+  errors = [];
+  for (const [name, fn] of tries) {
+    try { src = await fn(); src.name = name; break; } catch (e) { errors.push(`${name}: ${e.cause?.code || ''} ${e.message}`); console.warn(`[${name}]`, e.message); }
+  }
+  if (!src) { console.log('Receita sem resposta; nova tentativa em 2 min'); await new Promise((r) => setTimeout(r, 120000)); }
 }
 if (!src) fail(`Nenhuma fonte da Receita respondeu — ${errors.join(' ; ')}`);
 const files = src.files.filter((f) => /^(Estabelecimentos\d|Empresas\d|Municipios|Cnaes)\.zip$/i.test(f));

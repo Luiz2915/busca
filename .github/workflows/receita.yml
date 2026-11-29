@@ -26,14 +26,27 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      # guarda os .zip já baixados entre execuções: se cair no meio, a próxima continua de onde parou
+      - uses: actions/cache/restore@v4
+        with:
+          path: rfzip
+          key: receita-zip-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: receita-zip-
       - name: Baixar dados abertos do CNPJ
+        id: baixar
         run: node scripts/fetch-receita.js --dest=rfzip
+      - name: Guardar progresso do download (mesmo se falhar)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: rfzip
+          key: receita-zip-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Filtrar UFs e segmentos do Busca
         run: |
           UFS="${{ github.event.inputs.ufs || 'GO' }}"
