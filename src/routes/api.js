@@ -12,10 +12,11 @@ import * as lists from '../services/lists.js';
 import { audit } from '../services/audit.js';
 import * as messages from '../services/messages.js';
 import { normalizePhone } from '../core/phone.js';
+import { getRfDb, rfStatus } from '../db/rf.js';
 import { onlyDigits, domainOf } from '../core/text.js';
 
 export const router = new Router();
-const PUBLIC = new Set(['POST /api/auth/register', 'POST /api/auth/login', 'GET /api/health']);
+const PUBLIC = new Set(['POST /api/auth/register', 'POST /api/auth/login', 'GET /api/health', 'GET /api/health/receita']);
 
 export async function handleApi(req, res, url) {
   const m = router.match(req.method, url.pathname);
@@ -40,6 +41,22 @@ const intParam = (v) => { const n = Number(v); if (!Number.isInteger(n)) throw n
 
 // ───────── Saúde e autenticação ─────────
 router.get('/api/health', () => ({ ok: true, version: '1.0.0', time: new Date().toISOString() }));
+// Diagnóstico agregado da base da Receita (só contagens, nenhum dado pessoal)
+router.get('/api/health/receita', ({ query }) => {
+  const d = getRfDb();
+  if (!d) return rfStatus();
+  const uf = String(query.uf || 'GO').toUpperCase().slice(0, 2);
+  const q1 = (sql, ...a) => { try { return d.prepare(sql).all(...a); } catch (e) { return [{ erro: e.message }]; } };
+  return {
+    status: rfStatus(),
+    porUf: q1('SELECT uf, count(*) n FROM rf_estabelecimentos GROUP BY uf ORDER BY n DESC LIMIT 5'),
+    situacoes: q1('SELECT situacao, count(*) n FROM rf_estabelecimentos GROUP BY situacao ORDER BY n DESC LIMIT 5'),
+    municipiosTop: q1('SELECT municipio_nome, municipio_rf, count(*) n FROM rf_estabelecimentos WHERE uf = ? GROUP BY municipio_nome, municipio_rf ORDER BY n DESC LIMIT 8', uf),
+    semMunicipio: q1('SELECT count(*) n FROM rf_estabelecimentos WHERE municipio_nome IS NULL'),
+    costura: q1("SELECT cnae_principal, count(*) n FROM rf_estabelecimentos WHERE uf = ? AND cnae_principal LIKE '14126%' GROUP BY cnae_principal", uf),
+    exemploLinha: q1('SELECT cnae_principal, situacao, uf, municipio_rf, municipio_nome, length(telefone1) tel_len, bairro IS NOT NULL tem_bairro FROM rf_estabelecimentos LIMIT 3'),
+  };
+});
 
 router.post('/api/auth/register', ({ body, res }) => {
   const u = auth.register(body);
