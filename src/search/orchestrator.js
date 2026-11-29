@@ -20,7 +20,7 @@ const CNPJ_ORDER = ['receita_local', 'brasilapi_cnpj', 'cnpj_ws'];
 export const getJob = (id) => jobs.get(id);
 
 export class SearchJob extends EventEmitter {
-  constructor({ orgId, userId, text, overrides = {}, sources, limit = 300, enrich = true, fetchImpl }) {
+  constructor({ orgId, userId, text, overrides = {}, sources, limit = 1000, enrich = true, fetchImpl }) {
     super();
     this.setMaxListeners(50);
     this.id = randomUUID();
@@ -29,7 +29,7 @@ export class SearchJob extends EventEmitter {
     this.text = text || '';
     this.overrides = overrides;
     this.onlySources = sources;
-    this.limit = Math.min(Number(limit) || 300, 1000);
+    this.limit = Math.min(Number(limit) || 1000, 3000);
     this.enrichEnabled = enrich !== false;
     this.fetchImpl = fetchImpl;
     this.status = 'pending';

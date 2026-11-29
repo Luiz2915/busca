@@ -115,7 +115,10 @@ export class ReceitaLocal extends Connector {
       args.unshift(`nome : ${text}`);
     } else {
       if (!cnaes.length && !loc?.cep && !loc?.district) throw new ConnectorError('Informe segmento, nome ou palavra-chave', { code: 'needs_terms' });
-      sql = `SELECT e.* FROM rf_estabelecimentos e ${where.length ? 'WHERE ' + where.join(' AND ') : ''} LIMIT ?`;
+      // quem tem o segmento como atividade PRINCIPAL vem antes de quem só tem como secundária
+      const order = cnaes.length ? `ORDER BY CASE WHEN ${cnaes.map(() => 'e.cnae_principal LIKE ?').join(' OR ')} THEN 0 ELSE 1 END` : '';
+      sql = `SELECT e.* FROM rf_estabelecimentos e ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ${order} LIMIT ?`;
+      if (cnaes.length) args.push(...cnaes.map((c) => c + '%'));
     }
     args.push(limit);
     const rows = getRfDb().prepare(sql).all(...args);
