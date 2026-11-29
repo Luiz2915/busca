@@ -135,4 +135,24 @@ export class Nominatim extends Connector {
   }
 }
 
+export class Photon extends Connector {
+  static meta = {
+    id: 'osm_photon', handlesPhrases: true, name: 'OpenStreetMap (Photon) — localização', category: 'reference',
+    description: 'Geocodificação gratuita baseada no OpenStreetMap (komoot). Usada quando o Nominatim recusa o servidor.',
+    docsUrl: 'https://photon.komoot.io/', auth: [], capabilities: ['geocode'], rateLimit: { rps: 1, burst: 2 }, defaultEnabled: true, terms: OSM_TERMS,
+    optionsSchema: [{ key: 'endpoint', label: 'Endpoint', default: 'https://photon.komoot.io' }],
+  };
+  async geocode(text) {
+    const base = this.options.endpoint || 'https://photon.komoot.io';
+    const d = await this.http.get(`${base}/api/`, { query: { q: text, limit: 5 } });
+    const feats = (d?.features || []).filter((f) => (f.properties?.countrycode || '').toUpperCase() === 'BR');
+    const f = feats.find((x) => ['place', 'boundary'].includes(x.properties.osm_key)) || feats[0];
+    if (!f) return null;
+    const [lng, lat] = f.geometry.coordinates;
+    const e = f.properties.extent; // [minLon, maxLat, maxLon, minLat]
+    return { lat, lng, label: [f.properties.name, f.properties.state].filter(Boolean).join(', '), bbox: e ? [e[3], e[0], e[1], e[2]] : null, city: f.properties.city || f.properties.name };
+  }
+  async test() { const g = await this.geocode('Goiânia, Goiás'); return { ok: !!g, message: g ? `OK — ${g.label}` : 'Sem resultado' }; }
+}
+
 export default Overpass;

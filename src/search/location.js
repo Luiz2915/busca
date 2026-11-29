@@ -45,7 +45,7 @@ async function geocode(orgId, text, signal) {
   const key = 'geo:' + norm(text);
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
-  const order = ['google_places', 'here', 'osm_nominatim'];
+  const order = ['google_places', 'here', 'osm_photon', 'osm_nominatim'];
   const geos = activeConnectors(orgId, 'geocode').sort((a, b) => (order.indexOf(a.id) + 99) % 99 - (order.indexOf(b.id) + 99) % 99);
   for (const g of geos) {
     try {

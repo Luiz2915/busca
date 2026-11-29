@@ -94,7 +94,9 @@ export class SearchJob extends EventEmitter {
       companies = companies.map(sup).filter(Boolean).filter((c) => passesFilters(c, q.filters));
       this.stats.afterFilters = companies.length;
       for (const c of companies) c.score = score(c, q);
-      companies.sort((a, b) => b.score - a.score);
+      // automático: quem dá para chamar no WhatsApp/telefone vem primeiro, depois pela pontuação
+      const reach = (c) => (c.phones.some((p) => p.whatsapp) ? 2 : c.phones.length ? 1 : 0);
+      companies.sort((a, b) => reach(b) - reach(a) || b.score - a.score);
       companies = companies.slice(0, this.limit);
 
       // persistência

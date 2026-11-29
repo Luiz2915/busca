@@ -165,31 +165,18 @@ function AuthView() {
 // ───────────── pesquisa ─────────────
 function SearchView(id) {
   const s = (state.searchForm ||= { service: '', overrides: { filters: {}, location: {} }, sources: null, enrich: true, adv: false });
+  s.overrides.filters = {}; // sem filtros manuais: tudo automático (quem tem WhatsApp/telefone aparece primeiro)
   const loc = s.overrides.location;
   const root = h('div', {});
   const out = h('div', {});
   const more = h('div', { class: 'adv' + (s.adv ? '' : ' hidden') });
-  const filtersBox = h('div', { class: 'adv' });
 
   const listId = 'servicos-list';
   const service = h('input', { type: 'text', list: listId, value: s.service, placeholder: 'Ex.: Costureira', autocomplete: 'off', oninput: (e) => { s.service = e.target.value; } });
   const datalist = h('datalist', { id: listId }, state.taxonomy.map((t) => h('option', { value: t.label })));
 
-  const tri = (key, label) => {
-    const v = s.overrides.filters[key];
-    const cur = v === true ? 'yes' : v === false ? 'no' : 'any';
-    const set = (nv) => { if (nv === 'any') delete s.overrides.filters[key]; else s.overrides.filters[key] = nv === 'yes'; renderFilters(); };
-    return h('div', { class: 'tri' }, label, h('div', { class: 'seg' },
-      [['any', 'Tanto faz'], ['yes', 'Com'], ['no', 'Sem']].map(([k, l]) => h('button', { type: 'button', 'data-v': k, class: cur === k ? 'on' : '', onclick: () => set(k) }, l))));
-  };
-  const renderFilters = () => mount(filtersBox, FILTERS.map(([k, l]) => tri(k, l)));
   const renderMore = () => mount(more,
-    h('label', { class: 'f' }, 'Avaliação mínima', h('select', { onchange: (e) => { if (e.target.value) s.overrides.filters.min_rating = Number(e.target.value); else delete s.overrides.filters.min_rating; } },
-      ['', '3', '3.5', '4', '4.5'].map((v) => h('option', { value: v, selected: String(s.overrides.filters.min_rating || '') === v }, v ? `≥ ${v}` : 'Qualquer')))),
-    h('label', { class: 'f' }, 'Opções', h('div', { class: 'grid', style: { gap: '4px' } },
-      h('label', {}, h('input', { type: 'checkbox', checked: !!s.overrides.filters.whatsapp_confirmed_only, onchange: (e) => { s.overrides.filters.whatsapp_confirmed_only = e.target.checked || undefined; } }), ' Só WhatsApp confirmado'),
-      h('label', {}, h('input', { type: 'checkbox', checked: !!s.overrides.filters.exclude_mei, onchange: (e) => { s.overrides.filters.exclude_mei = e.target.checked || undefined; } }), ' Excluir MEI'),
-      h('label', {}, h('input', { type: 'checkbox', checked: s.enrich, onchange: (e) => { s.enrich = e.target.checked; } }), ' Enriquecer (sites, CNPJ, Instagram)'))),
+
     h('div', { class: 'sources-pick' }, h('strong', {}, 'Fontes:'),
       state.connectors.filter((c) => c.enabled && c.configured && c.capabilities.includes('search')).map((c) =>
         h('label', {}, h('input', { type: 'checkbox', checked: !s.sources || s.sources.includes(c.id), onchange: (e) => {
@@ -217,7 +204,6 @@ function SearchView(id) {
   };
   const onEnter = (e) => { if (e.key === 'Enter') run(); };
 
-  renderFilters();
   renderMore();
   mount(root,
     h('div', { class: 'hero' },
@@ -231,8 +217,7 @@ function SearchView(id) {
           h('label', { class: 'f' }, 'Bairro (opcional)', h('input', { type: 'text', value: loc.district || '', oninput: (e) => { loc.district = e.target.value; } })),
           h('label', { class: 'f sm-f' }, 'CEP (opcional)', h('input', { type: 'text', value: loc.cep || '', inputmode: 'numeric', oninput: (e) => { loc.cep = e.target.value; } })),
           h('button', { class: 'btn primary go', onclick: run }, 'Pesquisar')),
-        filtersBox,
-        h('button', { class: 'adv-toggle', onclick: () => { s.adv = !s.adv; more.classList.toggle('hidden', !s.adv); } }, '⚙ Mais opções e fontes'),
+        h('button', { class: 'adv-toggle', onclick: () => { s.adv = !s.adv; more.classList.toggle('hidden', !s.adv); } }, '⚙ Fontes usadas na pesquisa'),
         more)),
     out);
   if (id) loadSearch(id, out);
