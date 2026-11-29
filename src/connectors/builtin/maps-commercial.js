@@ -6,41 +6,69 @@ import { normalizeUf } from '../../core/model.js';
 // ───────────────────────── Google Places API (New) ─────────────────────────
 export class GooglePlaces extends Connector {
   static meta = {
-    id: 'google_places', name: 'Google Maps Platform — Places API (New)', category: 'maps',
+    id: 'google_places', handlesPhrases: true, name: 'Google Maps Platform — Places API (New)', category: 'maps',
     description: 'Text Search da Places API (New): nome, endereço, telefone, site, avaliação, horário e link do Google Maps. Até 60 resultados por busca (3 páginas).',
     docsUrl: 'https://developers.google.com/maps/documentation/places/web-service/text-search',
     auth: [{ key: 'GOOGLE_MAPS_API_KEY', label: 'Chave de API (Places API New ativada)', secret: true }],
     capabilities: ['search', 'geocode'], rateLimit: { rps: 5 }, defaultEnabled: true, retentionDays: 30,
     returns: ['phone', 'website', 'rating', 'hours'],
     terms: 'Termos da Google Maps Platform: conteúdo não pode ser armazenado além do place_id (lat/lng por até 30 dias). O Busca guarda o place_id e expira os dados brutos em 30 dias.',
-    costNote: 'Cobrado por requisição (SKU Text Search Pro/Enterprise conforme campos). Há crédito mensal gratuito.',
+    costNote: 'Cobrado por requisição (SKU Text Search Pro/Enterprise conforme campos), com cota mensal gratuita. Cada pesquisa faz até "Máx. de requisições" chamadas.',
+    optionsSchema: [
+      { key: 'maxRequests', label: 'Máx. de requisições por pesquisa (custo)', default: '12' },
+      { key: 'maxPhrases', label: 'Frases por segmento (ex.: costureira, ateliê de costura…)', default: '4' },
+      { key: 'coverage', label: 'Cobertura: "normal" ou "ampla" (grade 2×2 na cidade, mais resultados e mais custo)', default: 'normal' },
+    ],
   };
   static FIELDS = ['places.id', 'places.displayName', 'places.formattedAddress', 'places.addressComponents', 'places.location', 'places.nationalPhoneNumber',
     'places.internationalPhoneNumber', 'places.websiteUri', 'places.rating', 'places.userRatingCount', 'places.types', 'places.primaryTypeDisplayName',
     'places.googleMapsUri', 'places.businessStatus', 'places.regularOpeningHours.weekdayDescriptions', 'nextPageToken'].join(',');
 
-  async search(q, loc, { limit = 60 } = {}) {
+  /**
+   * Cobre a cidade com várias consultas: cada frase do segmento ("costureira", "ateliê de costura",
+   * "ajustes de roupas"...) e, na cobertura ampla, uma grade 2×2 sobre a área — a Places API devolve
+   * no máximo 60 lugares por consulta, então uma consulta só nunca traz todos os prestadores da cidade.
+   */
+  async search(q, loc, { limit = 300 } = {}) {
     this.requireCreds();
-    const out = [];
-    let pageToken;
-    for (let page = 0; page < 3 && out.length < limit; page++) {
-      const body = { textQuery: this.queryText(q, loc, { withLocation: true }), languageCode: 'pt-BR', regionCode: 'BR', pageSize: 20, pageToken };
-      if (loc?.lat != null) body.locationBias = { circle: { center: { latitude: loc.lat, longitude: loc.lng }, radius: Math.min(loc.radius_m || 10000, 50000) } };
-      if (q.segment?.google && !q.name) body.includedType = q.segment.google;
-      const call = () => this.http.post('https://places.googleapis.com/v1/places:searchText', body, {
-        headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': this.cred('GOOGLE_MAPS_API_KEY'), 'X-Goog-FieldMask': GooglePlaces.FIELDS },
-      });
-      let data;
-      try { data = await call(); } catch (e) {
-        if (e.status !== 400 || !body.includedType) throw e;
-        delete body.includedType; // tipo não suportado: repete só com o texto
-        data = await call();
-      }
-      for (const p of data?.places || []) out.push(this.toCompany(p, loc));
-      pageToken = data?.nextPageToken;
-      if (!pageToken) break;
+    const maxReq = Number(this.options.maxRequests) || 12;
+    const phrases = q.name ? [q.name] : (q.segment?.queries?.length ? q.segment.queries.slice(0, Number(this.options.maxPhrases) || 4) : [this.queryText(q, loc)]);
+    const extra = [...(q.products || []), ...(q.services || [])].join(' ');
+    const where = [loc?.district, loc?.city, loc?.state].filter(Boolean).join(', ');
+    let cells = [null];
+    if (this.options.coverage === 'ampla' && loc?.bbox && ['city', 'state'].includes(loc.precision)) {
+      const [s0, w0, n0, e0] = loc.bbox, mLat = (s0 + n0) / 2, mLng = (w0 + e0) / 2;
+      cells = [[s0, w0, mLat, mLng], [s0, mLng, mLat, e0], [mLat, w0, n0, mLng], [mLat, mLng, n0, e0]];
     }
-    return out.slice(0, limit);
+    const seen = new Map();
+    let requests = 0;
+    outer: for (const phrase of phrases) {
+      for (const cell of cells) {
+        let pageToken;
+        for (let page = 0; page < 3; page++) {
+          if (requests >= maxReq || seen.size >= limit) break outer;
+          const body = { textQuery: [phrase, extra].filter(Boolean).join(' ') + (where ? ` em ${where}` : ''), languageCode: 'pt-BR', regionCode: 'BR', pageSize: 20, pageToken };
+          if (cell) body.locationRestriction = { rectangle: { low: { latitude: cell[0], longitude: cell[1] }, high: { latitude: cell[2], longitude: cell[3] } } };
+          else if (loc?.lat != null) body.locationBias = { circle: { center: { latitude: loc.lat, longitude: loc.lng }, radius: Math.min(loc.radius_m || 10000, 50000) } };
+          // tipo do Google só para comércios bem tipados; prestadores autônomos costumam estar mal classificados
+          if (q.segment?.google && !q.name && !q.segment.service && phrase === phrases[0]) body.includedType = q.segment.google;
+          const call = () => this.http.post('https://places.googleapis.com/v1/places:searchText', body, {
+            headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': this.cred('GOOGLE_MAPS_API_KEY'), 'X-Goog-FieldMask': GooglePlaces.FIELDS },
+          });
+          let data;
+          requests++;
+          try { data = await call(); } catch (e) {
+            if (e.status !== 400 || !body.includedType) throw e;
+            delete body.includedType; // tipo não suportado: repete só com o texto
+            data = await call();
+          }
+          for (const p of data?.places || []) if (!seen.has(p.id)) seen.set(p.id, this.toCompany(p, loc));
+          pageToken = data?.nextPageToken;
+          if (!pageToken) break;
+        }
+      }
+    }
+    return [...seen.values()];
   }
 
   toCompany(p, loc) {

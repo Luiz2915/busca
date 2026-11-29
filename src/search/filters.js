@@ -6,8 +6,12 @@ const BOOL_FILTERS = ['has_phone', 'has_mobile', 'has_whatsapp', 'has_email', 'h
 
 /** Mantém apenas empresas dentro do local pesquisado (tolerante a campos ausentes). */
 export function inLocation(c, loc) {
-  if (!loc) return true;
+  if (!loc || (!loc.city && !loc.state && !loc.district && !loc.cep)) return true;
   const dist = haversine(c, loc);
+  // Sem cidade, UF nem coordenadas não há como saber onde fica: descarta (evita resultados de outros estados)
+  if (dist === Infinity && !c.address.city && !c.address.state && !c.address.cep) return false;
+  // Pesquisa por cidade: registro só com UF (sem cidade e sem coordenadas) não comprova a cidade
+  if (loc.city && dist === Infinity && !c.address.city) return false;
   const r = loc.radius_m ? loc.radius_m * 1.5 : Infinity;
   if (loc.state && c.address.state && c.address.state.length === 2 && c.address.state !== loc.state) return false;
   if (loc.city && c.address.city && norm(c.address.city) !== norm(loc.city)) {
@@ -49,7 +53,9 @@ export function score(c, q) {
   if (target) s += similarity(c.name, target) * 3;
   if (q.segment && c.categories.some((x) => q.segment.label.toLowerCase().includes(String(x).toLowerCase().slice(0, 6)))) s += 0.5;
   for (const p of [...(q.products || []), ...(q.services || [])]) if (norm(`${c.name} ${c.description || ''} ${(c.products || []).join(' ')}`).includes(norm(p))) s += 1;
-  s += fl.has_phone * 1 + fl.has_whatsapp * 0.8 + fl.has_whatsapp_confirmed * 0.4 + fl.has_email * 1 + fl.has_website * 0.5 + fl.has_social * 0.5 + fl.has_cnpj * 0.4;
+  // prestadores de serviço: o que importa é conseguir falar com a pessoa (WhatsApp/telefone)
+  const svc = !!q.segment?.service;
+  s += fl.has_phone * 1 + fl.has_whatsapp * (svc ? 1.5 : 0.8) + fl.has_whatsapp_confirmed * 0.5 + fl.has_email * (svc ? 0.4 : 1) + fl.has_website * (svc ? 0.2 : 0.5) + fl.has_social * 0.5 + fl.has_cnpj * (svc ? 0.1 : 0.4);
   s += Math.min(new Set(c.sources.map((x) => x.connector)).size - 1, 4) * 0.5;
   if (c.rating) s += (c.rating - 3) * 0.3 + Math.min(Math.log10((c.reviews_count || 0) + 1), 3) * 0.2;
   if (c.status && /fechad|baixad|inapt/i.test(c.status)) s -= 3;

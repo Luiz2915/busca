@@ -10,6 +10,7 @@ import { mergeTwo, finalize } from '../search/merge.js';
 import { flags } from '../core/model.js';
 import * as lists from '../services/lists.js';
 import { audit } from '../services/audit.js';
+import * as messages from '../services/messages.js';
 import { normalizePhone } from '../core/phone.js';
 import { onlyDigits, domainOf } from '../core/text.js';
 
@@ -179,6 +180,24 @@ router.get('/api/lists/:id/export', ({ user, params, res, query }) => {
   if (query.format === 'json') return send(res, 200, l.items, { 'Content-Disposition': `attachment; filename="${fname}.json"` });
   send(res, 200, lists.toCsv(l.items), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${fname}.csv"` });
 });
+
+// ───────── Mensagens automáticas (WhatsApp) ─────────
+router.get('/api/templates', ({ user }) => ({ templates: messages.listTemplates(user.org_id), variables: messages.VARIABLES }));
+router.post('/api/templates', ({ user, body }) => messages.saveTemplate(user.org_id, null, body));
+router.put('/api/templates/:id', ({ user, params, body }) => messages.saveTemplate(user.org_id, intParam(params.id), body));
+router.delete('/api/templates/:id', ({ user, params }) => { messages.deleteTemplate(user.org_id, intParam(params.id)); return { ok: true }; });
+// Monta a mensagem para uma empresa (útil para integrações via API)
+router.get('/api/templates/:id/render', ({ user, params, query }) => {
+  const t = messages.listTemplates(user.org_id).find((x) => x.id === intParam(params.id));
+  const c = getCompany(user.org_id, intParam(query.company_id));
+  if (!t || !c) throw new HttpError(404, 'Mensagem ou empresa não encontrada');
+  const me = getDb().prepare('SELECT u.name, o.name org FROM users u JOIN orgs o ON o.id = u.org_id WHERE u.id = ?').get(user.id);
+  const text = messages.renderTemplate(t.body, { nome: c.name, servico: query.servico || c.categories?.[0] || '', cidade: c.address?.city, bairro: c.address?.district, saudacao: messages.greeting(), meu_nome: me?.name, minha_empresa: me?.org });
+  const phone = messages.whatsappPhone(c);
+  return { text, phone: phone?.e164 || null, url: phone ? messages.waUrl(phone.e164, text, query.mode) : null };
+});
+router.post('/api/contacts', ({ user, body }) => messages.logContact(user, { ...body, company_id: intParam(body.company_id) }));
+router.get('/api/contacts', ({ user }) => [...messages.contactedIds(user.org_id)]);
 
 // ───────── LGPD: supressão (opt-out) ─────────
 function normSuppression(kind, value) {

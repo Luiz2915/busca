@@ -128,7 +128,15 @@ export class SearchJob extends EventEmitter {
     await Promise.all(list.map(async (c) => {
       this.stats.sources[c.id] = { name: c.name, status: 'running' };
       this.emitEv('source', { id: c.id, name: c.name, status: 'running' });
-      const r = await this.timed(c.id, () => this.conn(c.id).search(q, loc, { limit: this.limit }));
+      // Fontes de mapa/redes que fazem uma consulta por vez: repete com as frases do segmento
+      // (ex.: "costureira", "ateliê de costura", "ajustes de roupas") e junta tudo.
+      const phrases = !q.name && q.segment?.queries?.length && !c.handlesPhrases && ['maps', 'social'].includes(c.category) ? q.segment.queries.slice(0, 3) : null;
+      const r = await this.timed(c.id, async () => {
+        if (!phrases) return this.conn(c.id).search(q, loc, { limit: this.limit });
+        const conn = this.conn(c.id), acc = [];
+        for (const ph of phrases) acc.push(...await conn.search({ ...q, terms: ph }, loc, { limit: this.limit }));
+        return acc;
+      });
       const st = r.ok
         ? { name: c.name, status: 'ok', count: r.value.length, ms: Math.round(r.ms) }
         : { name: c.name, status: ['needs_location', 'needs_terms', 'not_configured'].includes(r.error.code) ? 'skipped' : 'error', error: r.error.message, ms: Math.round(r.ms) };

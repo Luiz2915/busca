@@ -136,3 +136,40 @@ test('CSV: BOM, separador ; e proteção contra fórmulas', () => {
   assert.ok(csv.startsWith('﻿Nome;'));
   assert.ok(csv.includes(`"'=HYPERLINK(""http://mal"")"`));
 });
+
+test('prestadores de serviço: plural, gênero e sinônimos', async () => {
+  const { stem } = await import('../src/search/taxonomy.js');
+  assert.equal(stem('costureiras'), stem('costureiro'));
+  for (const [t, id] of [['costureiras em goiania', 'costureira'], ['cortadores de grama em goiania', 'jardinagem'], ['eletricistas em Goiânia', 'eletricista'],
+    ['diaristas em goiania', 'diarista'], ['encanadores em goiania com whatsapp', 'encanador'], ['manicures em Goiânia', 'manicure'], ['bolos por encomenda em Anápolis', 'confeitaria_caseira']]) {
+    const q = parseQuery(t);
+    assert.equal(q.segment?.id, id, t);
+    assert.equal(q.location.city ? true : false, true, t);
+    assert.ok(q.segment.queries.length > 0);
+  }
+  const q = parseQuery('costureiras em goiania');
+  assert.ok(q.segment.names.includes('costur'));
+  assert.equal(q.segment.service, true);
+  assert.equal(parseQuery('dentistas em Goiânia').segment.id, 'dentista'); // segmentos antigos continuam
+});
+
+test('local estrito: registro sem cidade nem coordenadas não entra em pesquisa por cidade', () => {
+  const loc = { city: 'Goiânia', state: 'GO', lat: -16.6869, lng: -49.2648, radius_m: 15000, precision: 'city' };
+  const semNada = new CompanyBuilder('compras', 1).name('Elétrica Paulista').build();
+  const soUf = new CompanyBuilder('x', 2).name('Elétrica X').address({ state: 'SP' }).build();
+  const soUfGo = new CompanyBuilder('x', 3).name('Costura Y').address({ state: 'GO' }).build();
+  assert.ok(!inLocation(semNada, loc));
+  assert.ok(!inLocation(soUf, loc));
+  assert.ok(!inLocation(soUfGo, loc));
+});
+
+test('mensagens: variáveis, saudação e link do WhatsApp', async () => {
+  const m = await import('../src/services/messages.js');
+  const txt = m.renderTemplate('{saudacao}! Vi o contato de {nome} ({bairro}) — atende como {servico} em {cidade}?', { saudacao: 'Bom dia', nome: 'Ateliê da Maria', servico: 'costureira', cidade: 'Goiânia' });
+  assert.equal(txt, 'Bom dia! Vi o contato de Ateliê da Maria — atende como costureira em Goiânia?');
+  assert.equal(m.greeting(new Date('2026-11-29T12:00:00Z')), 'Bom dia'); // 09h em Brasília
+  assert.equal(m.greeting(new Date('2026-11-29T23:00:00Z')), 'Boa noite');
+  assert.equal(m.waUrl('+5562991234567', 'Olá, tudo bem?'), 'https://wa.me/5562991234567?text=Ol%C3%A1%2C%20tudo%20bem%3F');
+  const c = new CompanyBuilder('x', 1).name('A').phone('(62) 3222-1234').phone('62 99123-4567').build();
+  assert.equal(m.whatsappPhone(c).e164, '+5562991234567');
+});

@@ -121,6 +121,19 @@ const MIGRATIONS = [
   );
   CREATE TABLE rf_cnaes (codigo TEXT PRIMARY KEY, descricao TEXT NOT NULL);
   `,
+  // 3 — mensagens automáticas (WhatsApp) e histórico de contatos
+  `
+  CREATE TABLE message_templates (
+    id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id), name TEXT NOT NULL, body TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX message_templates_org ON message_templates(org_id);
+  CREATE TABLE contact_log (
+    id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, user_id INTEGER, company_id INTEGER NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'whatsapp', phone TEXT, template_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX contact_log_company ON contact_log(org_id, company_id);
+  `,
 ];
 
 export function getDb() {

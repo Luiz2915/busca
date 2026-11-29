@@ -176,3 +176,18 @@ details.cfg .grid { margin-top: 10px; }
   .hero h1 { font-size: 30px; } .conns { grid-template-columns: 1fr; }
   .t .hide-sm { display: none; }
 }
+
+/* WhatsApp e mensagens */
+.wa-btn { background: #1fa855; border-color: #1fa855; color: #fff; }
+.wa-btn:hover { background: #128c4a; border-color: #128c4a; }
+.wa-btn.done { background: #e5f6ec; border-color: #b9dcc6; color: var(--wa); }
+.ok-bdg { margin-left: 6px; background: var(--ok-soft); color: var(--ok); vertical-align: 2px; }
+.tpl-pick { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.tpl-pick select { width: auto; padding: 5px 8px; }
+.qbar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.qbar i { display: block; height: 100%; background: #1fa855; }
+.msg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.wa-preview { background: #e7f8dc; border-radius: 10px 10px 10px 2px; padding: 10px 12px; white-space: pre-wrap; font-size: 14px; box-shadow: 0 1px 1px rgba(0,0,0,.08); min-height: 60px; }
+.vars { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.vars .chip { cursor: pointer; border: 1px solid var(--line-2); background: #fff; font-family: var(--mono); font-size: 11.5px; }
+@media (max-width: 860px) { .msg-grid { grid-template-columns: 1fr; } }

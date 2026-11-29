@@ -1,7 +1,7 @@
 // Interpreta pesquisas em português natural e gera uma consulta estruturada.
 // Ex.: "Clínicas odontológicas em Goiânia que possuem Instagram, mas não possuem site"
 //   → { segment: dentista, location: { city: 'Goiânia' }, filters: { has_instagram: true, has_website: false } }
-import { matchSegment, segmentById } from './taxonomy.js';
+import { matchSegment, segmentById, nameHints } from './taxonomy.js';
 import { UFS } from '../core/model.js';
 import { isValidCnpj, formatCnpj, norm } from '../core/text.js';
 
@@ -128,7 +128,7 @@ export function parseQuery(input, overrides = {}) {
     .replace(/\s+(?:que|com|e|mas|de|em|no|na)$/i, '').trim();
   const seg = overrides.segment ? { segment: segmentById(overrides.segment) } : matchSegment(rest);
   if (seg?.segment) {
-    q.segment = { id: seg.segment.id, label: seg.segment.label, osm: seg.segment.osm, google: seg.segment.google || null, cnae: seg.segment.cnae || [] };
+    q.segment = { id: seg.segment.id, label: seg.segment.label, osm: seg.segment.osm, google: seg.segment.google || null, cnae: seg.segment.cnae || [], queries: seg.segment.queries || [], names: nameHints(seg.segment), service: !!seg.segment.queries };
     q.mode = 'segment';
   }
   q.terms = rest.replace(/^(?:empresas?|estabelecimentos?|negocios?|lojas?)\s+(?:de\s+)?/i, '') || seg?.segment?.label || null;

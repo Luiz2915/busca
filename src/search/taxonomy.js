@@ -1,6 +1,7 @@
 // Taxonomia de segmentos: sinônimos em português → tags OSM, tipo do Google Places e códigos CNAE.
 // Expandir aqui melhora todas as fontes ao mesmo tempo.
 import { norm } from '../core/text.js';
+import { SERVICE_SEGMENTS } from './services.js';
 
 export const SEGMENTS = [
   { id: 'dentista', label: 'Clínica odontológica / dentista', syn: ['clinica odontologica', 'clinicas odontologicas', 'odontologia', 'odontologica', 'odontologico', 'dentista', 'dentistas', 'consultorio odontologico', 'ortodontia', 'ortodontista', 'implante dentario'], osm: [['amenity', 'dentist'], ['healthcare', 'dentist']], google: 'dentist', cnae: ['8630504'] },
@@ -53,13 +54,39 @@ export const SEGMENTS = [
   { id: 'coworking', label: 'Coworking', syn: ['coworking', 'escritorio compartilhado'], osm: [['amenity', 'coworking_space'], ['office', 'coworking']], cnae: ['8211300'] },
 ];
 
-const INDEX = SEGMENTS.flatMap((s) => s.syn.map((syn) => ({ syn: norm(syn), seg: s }))).sort((a, b) => b.syn.length - a.syn.length);
+// Prestadores de serviço vêm primeiro: em empates, "costureira" ganha de "loja de roupas"
+SEGMENTS.unshift(...SERVICE_SEGMENTS);
 
-/** Encontra o segmento cujo sinônimo mais longo aparece no texto. */
+/** Radical simples em português: ignora plural e gênero (costureiras → costureir, eletricistas → eletricist). */
+export function stem(word) {
+  let w = norm(word).replace(/[^a-z0-9]/g, '');
+  if (w.length <= 3) return w;
+  if (/oes$|aes$/.test(w)) w = w.slice(0, -3) + 'a';
+  else if (/res$|zes$|les$/.test(w)) w = w.slice(0, -2);
+  else if (/ns$/.test(w)) w = w.slice(0, -2) + 'm';
+  else if (/s$/.test(w)) w = w.slice(0, -1);
+  if (w.length > 4 && /[ao]$/.test(w)) w = w.slice(0, -1);
+  return w;
+}
+const stemPhrase = (s) => ' ' + norm(s).replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean).map(stem).join(' ') + ' ';
+
+const INDEX = SEGMENTS.flatMap((s) => s.syn.map((syn) => ({ syn: stemPhrase(syn), len: syn.length, seg: s }))).sort((a, b) => b.len - a.len);
+
+/** Encontra o segmento cujo sinônimo mais longo aparece no texto (comparando radicais). */
 export function matchSegment(text) {
-  const t = ' ' + norm(text).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
-  for (const { syn, seg } of INDEX) if (t.includes(' ' + syn + ' ')) return { segment: seg, matched: syn };
+  const t = stemPhrase(text);
+  for (const { syn, seg } of INDEX) if (t.includes(syn)) return { segment: seg, matched: syn.trim() };
   return null;
+}
+
+/** Radicais de nome usados para achar estabelecimentos pelo nome (ex.: "costur", "alfaiat"). */
+export function nameHints(seg) {
+  const words = new Set();
+  for (const s of seg.syn) {
+    const parts = norm(s).split(/\s+/);
+    if (parts.length === 1 && parts[0].length >= 4) words.add(stem(parts[0]));
+  }
+  return [...words].filter((w) => w.length >= 4).slice(0, 8);
 }
 
 export const segmentById = (id) => SEGMENTS.find((s) => s.id === id) || null;

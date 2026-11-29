@@ -128,3 +128,22 @@ test('API key para integração', async () => {
   assert.equal(r.body.segment.id, 'padaria');
   cookie = saved;
 });
+
+test('mensagens automáticas: modelo padrão, edição, renderização e registro de contato', async () => {
+  let r = await call('GET', '/api/templates');
+  assert.equal(r.body.templates.length, 1);
+  assert.ok(r.body.templates[0].is_default);
+  const t = await call('POST', '/api/templates', { name: 'Orçamento', body: '{saudacao}! Faz orçamento, {nome}?', is_default: true });
+  assert.equal(t.body.is_default, true);
+  r = await call('GET', '/api/templates');
+  assert.equal(r.body.templates.filter((x) => x.is_default).length, 1);
+  const hist = await call('GET', '/api/searches');
+  const snap = (await call('GET', `/api/searches/${hist.body[0].id}`)).body;
+  const c = snap.results.find((x) => x.phones.length);
+  const rr = await call('GET', `/api/templates/${t.body.id}/render?company_id=${c.id}`);
+  assert.match(rr.body.text, /^(Bom dia|Boa tarde|Boa noite)! Faz orçamento, /);
+  assert.match(rr.body.url, /^https:\/\/wa\.me\/55\d+\?text=/);
+  assert.equal((await call('POST', '/api/contacts', { company_id: c.id, template_id: t.body.id })).body.ok, true);
+  assert.ok((await call('GET', '/api/contacts')).body.includes(c.id));
+  assert.equal((await call('POST', '/api/templates', { name: '', body: 'x' })).status, 400);
+});

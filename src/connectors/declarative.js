@@ -129,6 +129,8 @@ export function createDeclarativeConnector(m) {
 
     async search(q, loc, { limit = 50 } = {}) {
       this.requireCreds();
+      if ((m.requires || []).includes('cnae') && !(q.segment?.cnae || []).length) throw new ConnectorError('Fonte só pesquisa por segmento com CNAE', { code: 'needs_terms' });
+      if ((m.requires || []).includes('location') && !loc?.city && !loc?.state) throw new ConnectorError('Fonte precisa de cidade ou estado', { code: 'needs_location' });
       if (type === 'jsonld_directory') return this.searchJsonLd(q, loc, limit);
       const pg = m.pagination || { type: 'none' };
       const res = m.response || {};

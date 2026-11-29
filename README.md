@@ -12,6 +12,11 @@ O Busca encontra empresas, estabelecimentos e profissionais em várias fontes le
 - **37 conectores** carregados dinamicamente: 19 em JavaScript e 18 manifestos JSON declarativos.
 - **29 testes automatizados**: unidade, conectores e ponta a ponta com HTTP e banco reais. As APIs externas são simuladas com respostas no formato oficial de cada uma.
 
+## Prestadores de serviço e mensagens automáticas
+
+- **Mais de 50 profissões reconhecidas**: costureira, eletricista, encanador, diarista, manicure, jardinagem e corte de grama, confeiteira, mecânico, fretes, técnico de celular e outras. Plural e gênero não atrapalham: "costureiras" e "costureiro" caem no mesmo segmento. Cada profissão consulta várias frases ("costureira", "ateliê de costura", "ajustes de roupas"), etiquetas do OpenStreetMap, palavras no nome dos estabelecimentos e CNAEs de MEI.
+- **Aba Mensagens**: cadastre modelos com variáveis (`{saudacao}`, `{nome}`, `{servico}`, `{cidade}`, `{bairro}`, `{meu_nome}`, `{minha_empresa}`). O botão **WhatsApp** abre a conversa (app ou WhatsApp Web) com o texto já escrito; a pessoa só aperta enviar. A **fila de envio** passa por todos os resultados ou pelos itens "novos" de uma lista, um de cada vez, e marca quem já foi contatado. O Busca não dispara mensagens sozinho, o que respeita os termos do WhatsApp e evita bloqueio do número.
+
 ## Início rápido
 
 ```bash

@@ -42,11 +42,14 @@
       "name": "nomeRazaoSocialFornecedor|razaoSocial|nome",
       "legal_name": "nomeRazaoSocialFornecedor|razaoSocial",
       "cnpj": "cnpj|cpfCnpj",
-      "city": "nomeMunicipio|municipio",
+      "city": "nomeMunicipio|municipio|nomeMunicipioFornecedor|municipioNome",
       "state": "ufSigla|uf",
       "category": "nomeCnae|descricaoCnae",
       "email": "email",
       "phone": "telefone"
     }
-  }
+  },
+  "requires": [
+    "cnae"
+  ]
 }

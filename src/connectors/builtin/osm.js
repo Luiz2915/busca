@@ -1,4 +1,13 @@
 import { Connector, ConnectorError } from '../base.js';
+import { norm } from '../../core/text.js';
+import { stem } from '../../search/taxonomy.js';
+
+const STOPWORDS = new Set(['para', 'com', 'sem', 'perto', 'servico', 'servicos', 'empresa', 'empresas', 'loja', 'lojas']);
+const ACC = { a: 'aáàâãAÁÀÂÃ', e: 'eéêEÉÊ', i: 'iíIÍ', o: 'oóôõOÓÔÕ', u: 'uúüUÚÜ', c: 'cçCÇ' };
+/** Regex que ignora acentos ("costur" casa com "Costura", "Ateliê" etc.). */
+export function accentRegex(word) {
+  return [...norm(word)].map((ch) => (ACC[ch] ? `[${ACC[ch]}]` : /[a-z0-9 ]/.test(ch) ? ch : '.')).join('');
+}
 
 const OSM_TERMS = 'Dados © colaboradores do OpenStreetMap, licença ODbL. Exige atribuição e compartilhamento pela mesma licença de bases derivadas.';
 
@@ -25,7 +34,7 @@ function osmToCompany(b, tags) {
 
 export class Overpass extends Connector {
   static meta = {
-    id: 'osm_overpass', name: 'OpenStreetMap (Overpass API)', category: 'maps',
+    id: 'osm_overpass', handlesPhrases: true, name: 'OpenStreetMap (Overpass API)', category: 'maps',
     description: 'Estabelecimentos mapeados no OpenStreetMap, com telefone, site, e-mail e redes sociais quando cadastrados pela comunidade. Gratuito, sem chave.',
     docsUrl: 'https://wiki.openstreetmap.org/wiki/Overpass_API', auth: [],
     capabilities: ['search'], rateLimit: { rps: 0.5, burst: 1 }, defaultEnabled: true,
@@ -38,14 +47,19 @@ export class Overpass extends Connector {
     if (loc?.bbox) area = `(${loc.bbox.join(',')})`;
     else if (loc?.lat != null) area = `(around:${Math.min(loc.radius_m || 5000, 25000)},${loc.lat},${loc.lng})`;
     else throw new ConnectorError('Overpass precisa de uma localização (cidade, bairro ou CEP)', { code: 'needs_location' });
-    const esc = (s) => String(s).replace(/[\\"]/g, '\\$&').replace(/[.*+?^${}()|[\]]/g, '.');
     const sel = [];
     for (const [k, v] of q.segment?.osm || []) sel.push(v === '*' ? `nwr["${k}"]["name"]${area};` : `nwr["${k}"="${v}"]${area};`);
+    // nomes: radicais do segmento (ex.: costur|alfaiat) ou da palavra-chave, sem acento e sem plural
+    const words = new Set(q.segment?.names || []);
     const text = q.name || (!q.segment ? q.terms : null);
-    if (text) sel.push(`nwr["name"~"${esc(text)}",i]${area};`);
-    for (const p of [...(q.products || []), ...(q.services || [])]) sel.push(`nwr["name"~"${esc(p)}",i]${area};`);
+    if (text) {
+      if (q.name) words.add(q.name);
+      else for (const w of norm(text).split(/\s+/)) if (w.length >= 4 && !STOPWORDS.has(w)) words.add(stem(w));
+    }
+    for (const p of [...(q.products || []), ...(q.services || [])]) for (const w of norm(p).split(/\s+/)) if (w.length >= 4) words.add(stem(w));
+    if (words.size) sel.push(`nwr["name"~"${[...words].map(accentRegex).join('|')}",i][!"highway"][!"place"][!"boundary"][!"landuse"][!"natural"][!"waterway"]${area};`);
     if (!sel.length) throw new ConnectorError('Informe um segmento ou palavra-chave', { code: 'needs_terms' });
-    return `[out:json][timeout:25];(${sel.join('')});out center tags ${limit};`;
+    return `[out:json][timeout:30];(${sel.join('')});out center tags ${limit};`;
   }
 
   async search(q, loc, { limit = 200 } = {}) {
@@ -65,10 +79,10 @@ export class Overpass extends Connector {
 
 export class Nominatim extends Connector {
   static meta = {
-    id: 'osm_nominatim', name: 'OpenStreetMap (Nominatim) — geocodificação', category: 'reference',
+    id: 'osm_nominatim', handlesPhrases: true, name: 'OpenStreetMap (Nominatim) — localização e busca complementar', category: 'reference',
     description: 'Converte cidade, bairro ou endereço em coordenadas e área de busca. Política de uso: no máximo 1 requisição/segundo, com identificação.',
     docsUrl: 'https://operations.osmfoundation.org/policies/nominatim/', auth: [],
-    capabilities: ['geocode'], rateLimit: { rps: 1, burst: 1 }, defaultEnabled: true, terms: OSM_TERMS,
+    capabilities: ['geocode', 'search'], rateLimit: { rps: 1, burst: 1 }, defaultEnabled: true, terms: OSM_TERMS, returns: ['phone', 'website'],
     optionsSchema: [{ key: 'endpoint', label: 'Endpoint (use instância própria em produção)', default: 'https://nominatim.openstreetmap.org' }],
   };
   async geocode(text) {
@@ -85,6 +99,36 @@ export class Nominatim extends Connector {
       state_name: x.address?.state, kind: x.addresstype || x.type,
     };
   }
+  /** Busca complementar de estabelecimentos por frase (ex.: "costureira, Goiânia"), até 3 frases. */
+  async search(q, loc, { limit = 50 } = {}) {
+    if (!loc?.city && !loc?.state) throw new ConnectorError('Nominatim precisa de cidade', { code: 'needs_location' });
+    const base = this.options.endpoint || 'https://nominatim.openstreetmap.org';
+    const phrases = (q.segment?.queries?.length ? q.segment.queries : [q.name || q.terms]).filter(Boolean).slice(0, 3);
+    const where = [loc.district, loc.city, loc.state].filter(Boolean).join(', ');
+    const out = new Map();
+    for (const ph of phrases) {
+      const r = await this.http.get(`${base}/search`, { query: {
+        q: `${ph}, ${where}`, format: 'jsonv2', countrycodes: 'br', limit: Math.min(limit, 50), addressdetails: 1, extratags: 1, 'accept-language': 'pt-BR',
+        viewbox: loc.bbox ? `${loc.bbox[1]},${loc.bbox[2]},${loc.bbox[3]},${loc.bbox[0]}` : undefined, bounded: loc.bbox ? 1 : undefined,
+      } });
+      for (const x of r || []) {
+        if (!x.name || ['boundary', 'place', 'highway', 'landuse'].includes(x.category)) continue;
+        const id = `${x.osm_type}/${x.osm_id}`;
+        if (out.has(id)) continue;
+        const b = this.builder(id, `https://www.openstreetmap.org/${x.osm_type}/${x.osm_id}`);
+        if (loc.ddd) b.extra('ddd', loc.ddd);
+        const a = x.address || {}, t = x.extratags || {};
+        b.name(x.name).geo(x.lat, x.lon).category(x.type)
+          .address({ street: a.road, number: a.house_number, district: a.suburb || a.neighbourhood, city: a.city || a.town || a.municipality, state: a.state, cep: a.postcode })
+          .phone(t.phone || t['contact:phone']).phone(t['contact:mobile']).url(t.website || t['contact:website']).email(t.email || t['contact:email']);
+        if (t['contact:whatsapp']) b.phone(t['contact:whatsapp'], { whatsapp: 'confirmed' });
+        if (t['contact:instagram']) b.social('instagram', t['contact:instagram']);
+        out.set(id, b.build());
+      }
+    }
+    return [...out.values()];
+  }
+
   async test() {
     const g = await this.geocode('Goiânia, GO');
     return { ok: !!g, message: g ? `OK — ${g.label}` : 'Sem resultado' };

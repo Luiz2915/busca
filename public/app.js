@@ -34,31 +34,94 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+const WA_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="vertical-align:-2px"><path d="M17.5 14.4c-.3-.1-1.7-.8-2-.9-.3-.1-.5-.1-.7.1-.2.3-.8.9-.9 1.1-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.3-1.4-.9-.8-1.4-1.7-1.6-2-.2-.3 0-.5.1-.6l.4-.5c.2-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5 2.5 1 3 .8 3.6.7.6-.1 1.7-.7 2-1.4.2-.7.2-1.2.2-1.4-.1-.1-.3-.2-.6-.3zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.6 0-3.1-.4-4.4-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/></svg>';
 const LOGO = `<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#ff5a1f"/><circle cx="14" cy="14" r="7" fill="none" stroke="#141a1f" stroke-width="3"/><path d="M19 19l6 6" stroke="#141a1f" stroke-width="3" stroke-linecap="round"/></svg>`;
 const CAT_LABEL = { maps: 'Mapas e diretórios de locais', public_data: 'Dados públicos brasileiros', directory: 'Diretórios empresariais', social: 'Redes sociais', web: 'Sites e presença digital', marketplace: 'Marketplaces e classificados', reference: 'Referência (local, CEP, municípios)', partner: 'Parceiros', other: 'Outros' };
-const SOURCE_SHORT = { google_places: 'Google', osm_overpass: 'OSM', foursquare: 'Foursquare', here: 'HERE', tomtom: 'TomTom', azure_maps: 'Azure', apple_maps: 'Apple', yelp: 'Yelp', receita_local: 'Receita', brasilapi_cnpj: 'BrasilAPI', cnpj_ws: 'CNPJ.ws', website_crawler: 'Site', instagram_graph: 'Instagram', facebook_pages: 'Facebook', youtube: 'YouTube', mercadolivre: 'M. Livre', compras_gov_fornecedores: 'Compras.gov' };
+const SOURCE_SHORT = { google_places: 'Google', osm_overpass: 'OSM', foursquare: 'Foursquare', here: 'HERE', tomtom: 'TomTom', azure_maps: 'Azure', apple_maps: 'Apple', yelp: 'Yelp', receita_local: 'Receita', brasilapi_cnpj: 'BrasilAPI', cnpj_ws: 'CNPJ.ws', website_crawler: 'Site', instagram_graph: 'Instagram', facebook_pages: 'Facebook', youtube: 'YouTube', mercadolivre: 'M. Livre', compras_gov_fornecedores: 'Compras.gov', osm_nominatim: 'OSM busca' };
 const FILTERS = [
   ['has_phone', 'Telefone'], ['has_whatsapp', 'WhatsApp'], ['has_email', 'E-mail'], ['has_website', 'Site'], ['has_social', 'Redes sociais'],
   ['has_instagram', 'Instagram'], ['has_facebook', 'Facebook'], ['has_linkedin', 'LinkedIn'], ['has_cnpj', 'CNPJ'],
 ];
 const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
 const EXAMPLES = [
-  'Clínicas odontológicas em Goiânia que possuem Instagram, mas não possuem site',
-  'Pet shops no bairro Setor Bueno em Goiânia com WhatsApp',
-  'Escritórios de contabilidade em Campinas com e-mail',
-  'Restaurantes em Florianópolis sem site e com telefone',
-  'Lojas que vendem bicicletas em Curitiba',
-  'CNPJ 00.000.000/0001-91',
+  'Costureiras em Goiânia',
+  'Eletricistas em Goiânia com WhatsApp',
+  'Diaristas no Setor Bueno em Goiânia',
+  'Cortadores de grama em Aparecida de Goiânia',
+  'Bolos por encomenda em Anápolis',
+  'Manicures em Goiânia com Instagram',
 ];
 
-const state = { user: null, org: null, taxonomy: [], connectors: [], search: null, view: 'table', selected: new Set(), lists: [] };
+const state = { user: null, org: null, taxonomy: [], connectors: [], search: null, view: 'table', selected: new Set(), lists: [], templates: [], variables: [], templateId: null, contacted: new Set() };
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+// ───────────── WhatsApp: mensagem automática escrita na conversa ─────────────
+function greeting() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
+function currentTemplate() { return state.templates.find((t) => t.id === state.templateId) || state.templates.find((t) => t.is_default) || state.templates[0] || null; }
+function waPhone(c) { const p = c.phones || []; return p.find((x) => x.whatsapp === 'confirmed') || p.find((x) => x.whatsapp === 'likely') || p.find((x) => x.type === 'mobile') || p.find((x) => x.type === 'fixed') || null; }
+function renderMsg(body, c) {
+  const servico = state.search?.query?.segment?.label?.split(' / ')[0]?.toLowerCase() || state.search?.query?.terms || String(c.categories?.[0] || '').toLowerCase();
+  const vars = { nome: c.name, servico, cidade: c.address?.city || '', bairro: c.address?.district || '', saudacao: greeting(), meu_nome: state.user?.name || '', minha_empresa: state.org?.name || '' };
+  return String(body || '').replace(/\{\s*([a-z_]+)\s*\}/gi, (_, k) => vars[k.toLowerCase()] ?? '').replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').trim();
+}
+function waLink(phone, text) {
+  const n = phone.e164.replace(/\D/g, '');
+  return store.get('busca.waMode', 'app') === 'web' ? `https://web.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(text)}` : `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
+}
+/** Abre a conversa no WhatsApp com a mensagem já escrita (a pessoa só aperta enviar). */
+function openWhatsApp(c, { text, listId } = {}) {
+  const phone = waPhone(c);
+  if (!phone) return toast('Sem telefone para WhatsApp');
+  const msg = text ?? renderMsg(currentTemplate()?.body, c);
+  window.open(waLink(phone, msg), '_blank', 'noopener');
+  state.contacted.add(c.id);
+  if (c.id) api('/api/contacts', { method: 'POST', body: { company_id: c.id, template_id: currentTemplate()?.id, phone: phone.e164, list_id: listId } }).catch(() => {});
+}
+function waButton(c, opts = {}) {
+  const phone = waPhone(c);
+  if (!phone) return null;
+  const done = state.contacted.has(c.id);
+  return h('button', { class: 'btn wa-btn sm' + (done ? ' done' : ''), title: (phone.whatsapp ? '' : 'Telefone sem WhatsApp confirmado — ') + 'Abre a conversa com a mensagem escrita',
+    onclick: (e) => { e.stopPropagation(); openWhatsApp(c, opts); e.currentTarget.classList.add('done'); e.currentTarget.lastChild.textContent = ' Enviado'; } },
+  h('span', { html: WA_ICON }), done ? ' Enviado' : ' WhatsApp');
+}
+function templatePicker(onChange) {
+  if (!state.templates.length) return null;
+  return h('label', { class: 'tpl-pick' }, 'Mensagem:', h('select', { onchange: (e) => { state.templateId = Number(e.target.value); store.set('busca.tpl', e.target.value); onChange?.(); } },
+    state.templates.map((t) => h('option', { value: t.id, selected: currentTemplate()?.id === t.id }, t.name))));
+}
+/** Fila de envio: abre uma conversa por vez com a mensagem pronta (editável), como no envio em massa manual. */
+function sendQueue(companies, { listId } = {}) {
+  const items = companies.filter((c) => waPhone(c));
+  if (!items.length) return toast('Nenhuma empresa com telefone para WhatsApp');
+  let i = 0;
+  const bg = h('div', { class: 'modal-bg' });
+  const box = h('div', { class: 'modal card pad grid', style: { width: 'min(560px, 94vw)' } });
+  const draw = () => {
+    if (i >= items.length) { bg.remove(); toast('Fila concluída'); route(); return; }
+    const c = items[i], phone = waPhone(c);
+    const ta = h('textarea', { rows: 6 }, renderMsg(currentTemplate()?.body, c));
+    mount(box,
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, h('h3', {}, `Enviar mensagens — ${i + 1} de ${items.length}`), h('button', { class: 'btn ghost', onclick: () => bg.remove() }, '✕')),
+      h('div', { class: 'qbar' }, h('i', { style: { width: `${(i / items.length) * 100}%` } })),
+      h('div', {}, h('strong', {}, c.name), h('div', { class: 'small muted' }, `${phone.display}${phone.whatsapp === 'confirmed' ? ' · WhatsApp confirmado' : phone.whatsapp ? ' · WhatsApp provável' : ' · telefone fixo'}${state.contacted.has(c.id) ? ' · já contatado' : ''}`)),
+      templatePicker(draw), ta,
+      h('div', { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } },
+        h('button', { class: 'btn', onclick: () => { i++; draw(); } }, 'Pular'),
+        h('button', { class: 'btn wa-btn', onclick: () => { openWhatsApp(c, { text: ta.value, listId }); i++; draw(); } }, h('span', { html: WA_ICON }), ' Abrir conversa e ir para a próxima')),
+      h('p', { class: 'small muted', style: { margin: 0 } }, 'A conversa abre com o texto já escrito; é só apertar enviar no WhatsApp. Envie em ritmo humano para não ter o número bloqueado.'));
+  };
+  draw();
+  bg.append(box);
+  document.body.append(bg);
+}
 
 // ───────────── roteamento ─────────────
 function route() {
   const app = $('#app');
   if (!state.user) return mount(app, AuthView());
   const [, page = 'pesquisar', id] = location.hash.replace(/^#\/?/, '/').split('/');
-  const pages = { pesquisar: SearchView, listas: ListsView, historico: HistoryView, fontes: SourcesView, conta: AccountView };
+  const pages = { pesquisar: SearchView, listas: ListsView, historico: HistoryView, mensagens: MessagesView, fontes: SourcesView, conta: AccountView };
   mount(app, TopBar(page), h('main', {}, (pages[page] || SearchView)(id)));
 }
 window.addEventListener('hashchange', route);
@@ -67,7 +130,7 @@ function TopBar(page) {
   const link = (p, label) => h('a', { href: `#/${p}`, class: page === p ? 'on' : '' }, label);
   return h('header', { class: 'top' },
     h('a', { class: 'logo', href: '#/pesquisar', html: LOGO + '<span>Busca</span>' }),
-    h('nav', { class: 'nav' }, link('pesquisar', 'Pesquisar'), link('listas', 'Listas'), link('historico', 'Histórico'), link('fontes', 'Fontes de dados'), link('conta', 'Conta')),
+    h('nav', { class: 'nav' }, link('pesquisar', 'Pesquisar'), link('listas', 'Listas'), link('historico', 'Histórico'), link('mensagens', 'Mensagens'), link('fontes', 'Fontes de dados'), link('conta', 'Conta')),
     h('div', { class: 'meta' },
       state.org ? h('span', {}, `${state.org.searches_this_month}/${state.org.monthly_search_limit} pesquisas no mês`) : null,
       h('span', {}, state.user.email),
@@ -111,7 +174,7 @@ function AuthView() {
 function SearchView(id) {
   const s = (state.searchForm ||= { q: '', overrides: { filters: {}, location: {} }, sources: null, enrich: true, adv: false });
   const root = h('div', {});
-  const input = h('input', { type: 'search', placeholder: 'Ex.: clínicas odontológicas em Goiânia com Instagram e sem site', value: s.q, 'aria-label': 'Pesquisa', autofocus: true });
+  const input = h('input', { type: 'search', placeholder: 'Ex.: costureiras em Goiânia com WhatsApp', value: s.q, 'aria-label': 'Pesquisa', autofocus: true });
   const interp = h('div', { class: 'interp' });
   const adv = h('div', { class: 'adv' + (s.adv ? '' : ' hidden') });
   const out = h('div', {});
@@ -174,8 +237,8 @@ function SearchView(id) {
   refreshInterp();
   mount(root,
     h('div', { class: 'hero' },
-      !id ? h('h1', { html: 'O que você quer <em>encontrar</em> hoje?' }) : null,
-      !id ? h('p', {}, 'Escreva como falaria com alguém: segmento, cidade, bairro, e se a empresa deve ou não ter telefone, WhatsApp, e-mail, site ou redes sociais.') : null,
+      !id ? h('h1', { html: 'Encontre <em>quem faz o serviço</em> que você precisa' }) : null,
+      !id ? h('p', {}, 'Costureiras, eletricistas, diaristas, confeiteiras, mecânicos… Escreva o serviço e a cidade, encontre os contatos e mande sua mensagem pelo WhatsApp com um clique.') : null,
       h('div', { class: 'searchbox' }, input, h('button', { class: 'btn primary', onclick: run }, 'Pesquisar')),
       !id ? h('div', { class: 'examples' }, EXAMPLES.map((ex) => h('button', { onclick: () => { input.value = ex; s.q = ex; refreshInterp(); } }, ex))) : null,
       interp,
@@ -224,7 +287,7 @@ function contactIcons(c) {
     c.phones[0] ? ic('', '☎ ' + c.phones[0].display) : ic('no', 'sem telefone'),
     wa ? ic('wa' + (wa.whatsapp === 'likely' ? ' likely' : ''), 'WhatsApp', wa.whatsapp === 'likely' ? 'Provável: celular em cadastro comercial' : 'Confirmado (link wa.me ou cadastro)') : null,
     c.emails[0] ? ic('mail', '✉ ' + c.emails[0].value) : null,
-    f.has_website ? ic('web', 'site') : ic('no', 'sem site'),
+    f.has_website ? ic('web', 'site') : null,
     c.socials.instagram ? ic('ig', 'Instagram') : null, c.socials.facebook ? ic('fb', 'Facebook') : null, c.socials.linkedin ? ic('in', 'LinkedIn') : null);
 }
 
@@ -240,11 +303,12 @@ function renderResults(out, snap) {
     if (state.view === 'map') return mount(body, MapView(res));
     const all = h('input', { type: 'checkbox', onclick: (e) => { e.stopPropagation(); res.forEach((c) => (e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id))); draw(); updateSel(); } });
     mount(body, h('table', { class: 't' },
-      h('thead', {}, h('tr', {}, h('th', { style: { width: '28px' } }, all), h('th', {}, 'Empresa'), h('th', {}, 'Contatos e presença digital'), h('th', { class: 'hide-sm' }, 'Local'), h('th', { class: 'hide-sm' }, 'Fontes'), h('th', { class: 'hide-sm' }, 'Pont.'))),
+      h('thead', {}, h('tr', {}, h('th', { style: { width: '28px' } }, all), h('th', {}, 'Empresa'), h('th', {}, 'Contatos'), h('th', {}, ''), h('th', { class: 'hide-sm' }, 'Local'), h('th', { class: 'hide-sm' }, 'Fontes'), h('th', { class: 'hide-sm' }, 'Pont.'))),
       h('tbody', {}, res.map((c) => h('tr', { onclick: () => openCompany(c.id) },
         h('td', {}, h('input', { type: 'checkbox', checked: state.selected.has(c.id), onclick: (e) => { e.stopPropagation(); e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id); updateSel(); } })),
-        h('td', {}, h('div', { class: 'name' }, c.name), h('div', { class: 'sub' }, [c.categories?.[0], c.cnpj].filter(Boolean).join(' · ')), c.rating ? h('div', { class: 'sub' }, `★ ${c.rating}${c.reviews_count ? ` (${c.reviews_count})` : ''}`) : null),
+        h('td', {}, h('div', { class: 'name' }, c.name, state.contacted.has(c.id) ? h('span', { class: 'bdg ok-bdg' }, 'contatado') : null), h('div', { class: 'sub' }, [c.categories?.[0], c.cnpj].filter(Boolean).join(' · ')), c.rating ? h('div', { class: 'sub' }, `★ ${c.rating}${c.reviews_count ? ` (${c.reviews_count})` : ''}`) : null),
         h('td', {}, contactIcons(c)),
+        h('td', {}, waButton(c)),
         h('td', { class: 'hide-sm' }, h('div', {}, c.address?.district || ''), h('div', { class: 'sub' }, [c.address?.city, c.address?.state].filter(Boolean).join(' - '))),
         h('td', { class: 'hide-sm' }, h('div', { class: 'badges' }, [...new Set(c.sources.map((x) => x.connector))].map((x) => h('span', { class: 'bdg' }, SOURCE_SHORT[x] || x)))),
         h('td', { class: 'hide-sm score' }, String(c.score ?? '')))))));
@@ -254,7 +318,8 @@ function renderResults(out, snap) {
     (st.warnings || []).length ? h('div', { class: 'warn-box' }, st.warnings.join(' · ')) : null,
     h('div', { class: 'results-head' },
       h('div', {}, h('h2', {}, `${res.length} empresa${res.length === 1 ? '' : 's'}`), h('div', { class: 'small muted' }, `${st.raw ?? 0} registros brutos → ${st.merged ?? 0} únicos → ${st.afterFilters ?? res.length} após filtros`)),
-      h('div', { class: 'actions' }, selInfo, vs,
+      h('div', { class: 'actions' }, selInfo, templatePicker(), vs,
+        h('button', { class: 'btn wa-btn', onclick: () => sendQueue(state.selected.size ? res.filter((c) => state.selected.has(c.id)) : res) }, h('span', { html: WA_ICON }), state.selected.size ? ' Mandar mensagem às selecionadas' : ' Mandar mensagem a todos'),
         h('button', { class: 'btn', onclick: () => addToListModal(state.selected.size ? [...state.selected] : res.map((c) => c.id)) }, state.selected.size ? '＋ Adicionar selecionadas à lista' : '＋ Salvar todas em lista'),
         h('a', { class: 'btn', href: `/api/searches/${snap.id}/export?format=csv` }, '⬇ CSV'),
         h('a', { class: 'btn', href: `/api/searches/${snap.id}/export?format=json` }, '⬇ JSON'))),
@@ -296,7 +361,7 @@ async function openCompany(id) {
       h('section', {}, h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
         h('button', { class: 'btn primary sm', onclick: () => addToListModal([c.id]) }, '＋ Adicionar à lista'),
         h('button', { class: 'btn sm', onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'Enriquecendo…'; try { const r = await api(`/api/companies/${c.id}/enrich`, { method: 'POST', body: {} }); render({ ...r.company, lists: c.lists }); toast('Dados atualizados'); } catch (er) { toast(er.message); e.target.disabled = false; } } }, '↻ Enriquecer agora'),
-        (() => { const wa = c.phones.find((p) => p.whatsapp === 'confirmed') || c.phones.find((p) => p.whatsapp); return wa ? h('a', { class: 'btn sm', href: `https://wa.me/${wa.e164.replace(/\D/g, '')}`, target: '_blank', rel: 'noopener' }, 'Abrir WhatsApp') : null; })(),
+        waButton(c),
         safeUrl(c.website) ? h('a', { class: 'btn sm', href: c.website, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir site') : null)),
       h('section', {}, h('h3', {}, 'Telefones'), c.phones.length ? c.phones.map((p) => h('div', { class: 'row-item' },
         h('div', {}, h('a', { href: `tel:${p.e164}` }, p.display), ' ', h('span', { class: 'small muted' }, p.type === 'mobile' ? 'celular' : p.type === 'fixed' ? 'fixo' : p.type),
@@ -338,13 +403,16 @@ async function addToListModal(ids) {
 
 // ───────────── listas ─────────────
 function ListsView(id) {
+  state.search = null; // a mensagem usa a categoria de cada empresa, não a última pesquisa
   const root = h('div', {}, h('div', { class: 'muted' }, 'Carregando…'));
   if (id) {
     api(`/api/lists/${id}`).then((l) => {
       const statuses = ['novo', 'contatado', 'em negociação', 'cliente', 'descartado'];
       mount(root,
         h('div', { class: 'page-head' }, h('div', {}, h('a', { href: '#/listas', class: 'small' }, '← Listas'), h('h1', {}, l.name), h('div', { class: 'muted small' }, `${l.items.length} empresas`)),
-          h('div', { style: { display: 'flex', gap: '8px' } },
+          h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+            templatePicker(),
+            h('button', { class: 'btn wa-btn', onclick: () => sendQueue(l.items.filter((i) => i.list_status === 'novo'), { listId: l.id }) }, h('span', { html: WA_ICON }), ' Mandar mensagem aos "novos"'),
             h('a', { class: 'btn', href: `/api/lists/${l.id}/export?format=csv` }, '⬇ CSV (Excel)'), h('a', { class: 'btn', href: `/api/lists/${l.id}/export?format=json` }, '⬇ JSON'),
             h('button', { class: 'btn', onclick: async () => { if (confirm('Excluir esta lista?')) { await api(`/api/lists/${l.id}`, { method: 'DELETE' }); location.hash = '#/listas'; } } }, 'Excluir lista'))),
         l.items.length ? h('table', { class: 't' },
@@ -355,7 +423,7 @@ function ListsView(id) {
             h('td', { class: 'hide-sm' }, [c.address?.city, c.address?.state].filter(Boolean).join(' - ')),
             h('td', {}, h('select', { onchange: (e) => api(`/api/lists/${l.id}/items/${c.id}`, { method: 'PATCH', body: { status: e.target.value } }).then(() => toast('Status atualizado')) }, statuses.map((s) => h('option', { selected: c.list_status === s }, s)))),
             h('td', {}, h('input', { type: 'text', value: c.notes || '', placeholder: 'Anotar…', onchange: (e) => api(`/api/lists/${l.id}/items/${c.id}`, { method: 'PATCH', body: { notes: e.target.value } }).then(() => toast('Nota salva')) })),
-            h('td', {}, h('button', { class: 'btn ghost sm', onclick: async () => { await api(`/api/lists/${l.id}/items/${c.id}`, { method: 'DELETE' }); route(); } }, 'Remover'))))))
+            h('td', {}, h('div', { style: { display: 'flex', gap: '4px' } }, waButton(c, { listId: l.id }), h('button', { class: 'btn ghost sm', onclick: async () => { await api(`/api/lists/${l.id}/items/${c.id}`, { method: 'DELETE' }); route(); } }, 'Remover')))))))
           : h('div', { class: 'card empty' }, h('h3', {}, 'Lista vazia'), h('p', {}, 'Adicione empresas a partir dos resultados de uma pesquisa.')));
     }).catch((e) => mount(root, h('div', { class: 'warn-box' }, e.message)));
     return root;
@@ -436,6 +504,42 @@ function ConnectorCard(c, usage, isAdmin, reload) {
         result)) : (c.docsUrl ? h('a', { class: 'small', href: c.docsUrl, target: '_blank', rel: 'noopener' }, 'Documentação ↗') : null));
 }
 
+// ───────────── mensagens automáticas ─────────────
+function MessagesView() {
+  const root = h('div', {});
+  const sample = { id: 0, name: 'Ateliê da Maria', categories: ['Costureira'], address: { city: 'Goiânia', district: 'Setor Bueno' }, phones: [] };
+  const load = async () => {
+    const r = await api('/api/templates');
+    state.templates = r.templates; state.variables = r.variables;
+    const mode = store.get('busca.waMode', 'app');
+    mount(root,
+      h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Mensagens automáticas'),
+        h('div', { class: 'muted' }, 'Cadastre suas mensagens. Ao clicar em WhatsApp num resultado, a conversa abre com o texto já escrito e personalizado — é só apertar enviar.')),
+        h('button', { class: 'btn primary', onclick: async () => { await api('/api/templates', { method: 'POST', body: { name: 'Nova mensagem', body: '{saudacao}! ' } }); load(); } }, '＋ Nova mensagem')),
+      h('div', { class: 'card pad', style: { display: 'flex', gap: '18px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '14px' } },
+        h('strong', {}, 'Abrir conversas no:'),
+        [['app', 'App do WhatsApp (celular ou computador)'], ['web', 'WhatsApp Web (navegador)']].map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: 'wamode', checked: mode === v, onchange: () => { store.set('busca.waMode', v); toast('Preferência salva'); } }), ' ', l))),
+      h('div', { class: 'grid' }, state.templates.map((t) => {
+        const name = h('input', { type: 'text', value: t.name });
+        const body = h('textarea', { rows: 5 }, t.body);
+        const prev = h('div', { class: 'wa-preview' }, renderMsg(t.body, sample));
+        body.addEventListener('input', () => { prev.textContent = renderMsg(body.value, sample); });
+        const insert = (k) => { const a = body.selectionStart ?? body.value.length; body.value = body.value.slice(0, a) + `{${k}}` + body.value.slice(body.selectionEnd ?? a); body.focus(); body.dispatchEvent(new Event('input')); };
+        return h('div', { class: 'card pad grid' },
+          h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } }, name, t.is_default ? h('span', { class: 'status on' }, 'Padrão') : h('button', { class: 'btn sm', onclick: async () => { await api(`/api/templates/${t.id}`, { method: 'PUT', body: { name: t.name, body: t.body, is_default: true } }); load(); } }, 'Tornar padrão')),
+          h('div', { class: 'msg-grid' },
+            h('div', { class: 'grid', style: { gap: '8px' } }, body,
+              h('div', { class: 'vars' }, h('span', { class: 'small muted' }, 'Inserir:'), state.variables.map(([k, d]) => h('button', { class: 'chip', title: d, onclick: () => insert(k) }, `{${k}}`)))),
+            h('div', {}, h('div', { class: 'small muted', style: { marginBottom: '6px' } }, 'Prévia (exemplo: Ateliê da Maria, costureira em Goiânia)'), prev)),
+          h('div', { style: { display: 'flex', gap: '8px' } },
+            h('button', { class: 'btn dark sm', onclick: async () => { try { await api(`/api/templates/${t.id}`, { method: 'PUT', body: { name: name.value, body: body.value } }); toast('Mensagem salva'); load(); } catch (e) { toast(e.message); } } }, 'Salvar'),
+            state.templates.length > 1 ? h('button', { class: 'btn ghost sm', onclick: async () => { if (confirm('Excluir esta mensagem?')) { await api(`/api/templates/${t.id}`, { method: 'DELETE' }); load(); } } }, 'Excluir') : null));
+      })));
+  };
+  load().catch((e) => mount(root, h('div', { class: 'warn-box' }, e.message)));
+  return root;
+}
+
 // ───────────── conta ─────────────
 function AccountView() {
   const root = h('div', {});
@@ -470,8 +574,10 @@ async function boot() {
   try {
     const me = await api('/api/me');
     state.user = me.user; state.org = me.org;
-    const [tax, conns] = await Promise.all([api('/api/taxonomy'), api('/api/connectors')]);
+    const [tax, conns, tpl, contacted] = await Promise.all([api('/api/taxonomy'), api('/api/connectors'), api('/api/templates'), api('/api/contacts')]);
     state.taxonomy = tax; state.connectors = conns.connectors;
+    state.templates = tpl.templates; state.variables = tpl.variables; state.templateId = Number(store.get('busca.tpl', 0)) || null;
+    state.contacted = new Set(contacted);
   } catch { state.user = null; }
   route();
 }
