@@ -191,3 +191,13 @@ details.cfg .grid { margin-top: 10px; }
 .vars { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .vars .chip { cursor: pointer; border: 1px solid var(--line-2); background: #fff; font-family: var(--mono); font-size: 11.5px; }
 @media (max-width: 860px) { .msg-grid { grid-template-columns: 1fr; } }
+
+/* Formulário de pesquisa por campos */
+.search-form { display: grid; gap: 14px; border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--ink); }
+.search-form .fields { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.search-form .fields .f { flex: 1 1 160px; }
+.search-form .fields .f.grow { flex: 2 1 240px; }
+.search-form .fields .f.sm-f { flex: 0 1 110px; }
+.search-form .go { padding: 9px 26px; font-size: 15px; }
+.search-form .adv { margin-top: 0; }
+.search-form .adv-toggle { margin-top: 0; justify-self: start; }

@@ -43,14 +43,6 @@ const FILTERS = [
   ['has_instagram', 'Instagram'], ['has_facebook', 'Facebook'], ['has_linkedin', 'LinkedIn'], ['has_cnpj', 'CNPJ'],
 ];
 const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
-const EXAMPLES = [
-  'Costureiras em Goiânia',
-  'Eletricistas em Goiânia com WhatsApp',
-  'Diaristas no Setor Bueno em Goiânia',
-  'Cortadores de grama em Aparecida de Goiânia',
-  'Bolos por encomenda em Anápolis',
-  'Manicures em Goiânia com Instagram',
-];
 
 const state = { user: null, org: null, taxonomy: [], connectors: [], search: null, view: 'table', selected: new Set(), lists: [], templates: [], variables: [], templateId: null, contacted: new Set() };
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
@@ -172,46 +164,31 @@ function AuthView() {
 
 // ───────────── pesquisa ─────────────
 function SearchView(id) {
-  const s = (state.searchForm ||= { q: '', overrides: { filters: {}, location: {} }, sources: null, enrich: true, adv: false });
+  const s = (state.searchForm ||= { service: '', overrides: { filters: {}, location: {} }, sources: null, enrich: true, adv: false });
+  const loc = s.overrides.location;
   const root = h('div', {});
-  const input = h('input', { type: 'search', placeholder: 'Ex.: costureiras em Goiânia com WhatsApp', value: s.q, 'aria-label': 'Pesquisa', autofocus: true });
-  const interp = h('div', { class: 'interp' });
-  const adv = h('div', { class: 'adv' + (s.adv ? '' : ' hidden') });
   const out = h('div', {});
+  const more = h('div', { class: 'adv' + (s.adv ? '' : ' hidden') });
+  const filtersBox = h('div', { class: 'adv' });
 
-  const refreshInterp = debounce(async () => {
-    if (!input.value.trim() && !Object.keys(s.overrides.filters).length) return mount(interp);
-    try {
-      const q = await api('/api/parse', { method: 'POST', body: { q: input.value, overrides: s.overrides } });
-      mount(interp, h('span', { class: 'small muted' }, 'Entendi:'), q.explanation.map((x) => {
-        const cls = x.kind === 'filter' ? (x.value === false ? 'neg' : 'pos') : x.kind;
-        return h('span', { class: 'chip ' + cls }, x.label, x.kind === 'filter' && x.key in s.overrides.filters
-          ? h('button', { title: 'Remover', onclick: () => { delete s.overrides.filters[x.key]; renderAdv(); refreshInterp(); } }, '×') : null);
-      }));
-    } catch { /* silencioso */ }
-  }, 250);
+  const listId = 'servicos-list';
+  const service = h('input', { type: 'text', list: listId, value: s.service, placeholder: 'Ex.: Costureira', autocomplete: 'off', oninput: (e) => { s.service = e.target.value; } });
+  const datalist = h('datalist', { id: listId }, state.taxonomy.map((t) => h('option', { value: t.label })));
 
   const tri = (key, label) => {
     const v = s.overrides.filters[key];
     const cur = v === true ? 'yes' : v === false ? 'no' : 'any';
-    const set = (nv) => { if (nv === 'any') delete s.overrides.filters[key]; else s.overrides.filters[key] = nv === 'yes'; renderAdv(); refreshInterp(); };
+    const set = (nv) => { if (nv === 'any') delete s.overrides.filters[key]; else s.overrides.filters[key] = nv === 'yes'; renderFilters(); };
     return h('div', { class: 'tri' }, label, h('div', { class: 'seg' },
       [['any', 'Tanto faz'], ['yes', 'Com'], ['no', 'Sem']].map(([k, l]) => h('button', { type: 'button', 'data-v': k, class: cur === k ? 'on' : '', onclick: () => set(k) }, l))));
   };
-  const loc = s.overrides.location;
-  const renderAdv = () => mount(adv,
-    h('label', { class: 'f' }, 'Segmento', h('select', { onchange: (e) => { s.overrides.segment = e.target.value || undefined; refreshInterp(); } },
-      h('option', { value: '' }, 'Detectar automaticamente'), state.taxonomy.map((t) => h('option', { value: t.id, selected: s.overrides.segment === t.id }, t.label)))),
-    h('label', { class: 'f' }, 'Cidade', h('input', { type: 'text', value: loc.city || '', oninput: (e) => { loc.city = e.target.value; refreshInterp(); } })),
-    h('label', { class: 'f' }, 'Estado', h('select', { onchange: (e) => { loc.state = e.target.value; refreshInterp(); } }, h('option', { value: '' }, '—'), UFS.map((u) => h('option', { selected: loc.state === u }, u)))),
-    h('label', { class: 'f' }, 'Bairro', h('input', { type: 'text', value: loc.district || '', oninput: (e) => { loc.district = e.target.value; refreshInterp(); } })),
-    h('label', { class: 'f' }, 'CEP', h('input', { type: 'text', value: loc.cep || '', inputmode: 'numeric', oninput: (e) => { loc.cep = e.target.value; refreshInterp(); } })),
-    h('label', { class: 'f' }, 'Avaliação mínima', h('select', { onchange: (e) => { if (e.target.value) s.overrides.filters.min_rating = Number(e.target.value); else delete s.overrides.filters.min_rating; refreshInterp(); } },
+  const renderFilters = () => mount(filtersBox, FILTERS.map(([k, l]) => tri(k, l)));
+  const renderMore = () => mount(more,
+    h('label', { class: 'f' }, 'Avaliação mínima', h('select', { onchange: (e) => { if (e.target.value) s.overrides.filters.min_rating = Number(e.target.value); else delete s.overrides.filters.min_rating; } },
       ['', '3', '3.5', '4', '4.5'].map((v) => h('option', { value: v, selected: String(s.overrides.filters.min_rating || '') === v }, v ? `≥ ${v}` : 'Qualquer')))),
-    FILTERS.map(([k, l]) => tri(k, l)),
     h('label', { class: 'f' }, 'Opções', h('div', { class: 'grid', style: { gap: '4px' } },
       h('label', {}, h('input', { type: 'checkbox', checked: !!s.overrides.filters.whatsapp_confirmed_only, onchange: (e) => { s.overrides.filters.whatsapp_confirmed_only = e.target.checked || undefined; } }), ' Só WhatsApp confirmado'),
-      h('label', {}, h('input', { type: 'checkbox', checked: !!s.overrides.filters.exclude_mei, onchange: (e) => { s.overrides.filters.exclude_mei = e.target.checked || undefined; refreshInterp(); } }), ' Excluir MEI'),
+      h('label', {}, h('input', { type: 'checkbox', checked: !!s.overrides.filters.exclude_mei, onchange: (e) => { s.overrides.filters.exclude_mei = e.target.checked || undefined; } }), ' Excluir MEI'),
       h('label', {}, h('input', { type: 'checkbox', checked: s.enrich, onchange: (e) => { s.enrich = e.target.checked; } }), ' Enriquecer (sites, CNPJ, Instagram)'))),
     h('div', { class: 'sources-pick' }, h('strong', {}, 'Fontes:'),
       state.connectors.filter((c) => c.enabled && c.configured && c.capabilities.includes('search')).map((c) =>
@@ -223,27 +200,40 @@ function SearchView(id) {
         } }), SOURCE_SHORT[c.id] || c.name))));
 
   const run = async () => {
-    s.q = input.value;
-    const clean = { ...s.overrides, filters: Object.fromEntries(Object.entries(s.overrides.filters).filter(([, v]) => v !== undefined)), location: Object.fromEntries(Object.entries(loc).filter(([, v]) => v)) };
+    const txt = service.value.trim();
+    if (!txt) return toast('Informe o serviço ou profissão');
+    if (!loc.city?.trim() && !loc.state && !loc.cep?.trim()) return toast('Informe a cidade, o estado ou o CEP');
+    // serviço escolhido da lista → segmento exato; digitado → o servidor reconhece (plural, sinônimos)
+    const seg = state.taxonomy.find((t) => t.label.toLowerCase() === txt.toLowerCase());
+    const overrides = {
+      ...s.overrides, segment: seg?.id,
+      filters: Object.fromEntries(Object.entries(s.overrides.filters).filter(([, v]) => v !== undefined)),
+      location: Object.fromEntries(Object.entries(loc).filter(([, v]) => v && String(v).trim()).map(([k, v]) => [k, String(v).trim()])),
+    };
     try {
-      const r = await api('/api/searches', { method: 'POST', body: { q: s.q, overrides: clean, sources: s.sources, enrich: s.enrich } });
+      const r = await api('/api/searches', { method: 'POST', body: { q: seg ? seg.label.split(' / ')[0] : txt, overrides, sources: s.sources, enrich: s.enrich } });
       location.hash = `#/pesquisar/${r.id}`;
     } catch (e) { toast(e.message); }
   };
-  input.addEventListener('input', () => { s.q = input.value; refreshInterp(); });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+  const onEnter = (e) => { if (e.key === 'Enter') run(); };
 
-  renderAdv();
-  refreshInterp();
+  renderFilters();
+  renderMore();
   mount(root,
     h('div', { class: 'hero' },
       !id ? h('h1', { html: 'Encontre <em>quem faz o serviço</em> que você precisa' }) : null,
-      !id ? h('p', {}, 'Costureiras, eletricistas, diaristas, confeiteiras, mecânicos… Escreva o serviço e a cidade, encontre os contatos e mande sua mensagem pelo WhatsApp com um clique.') : null,
-      h('div', { class: 'searchbox' }, input, h('button', { class: 'btn primary', onclick: run }, 'Pesquisar')),
-      !id ? h('div', { class: 'examples' }, EXAMPLES.map((ex) => h('button', { onclick: () => { input.value = ex; s.q = ex; refreshInterp(); } }, ex))) : null,
-      interp,
-      h('button', { class: 'adv-toggle', onclick: () => { s.adv = !s.adv; adv.classList.toggle('hidden', !s.adv); } }, '⚙ Filtros avançados e fontes'),
-      adv),
+      !id ? h('p', {}, 'Escolha o serviço e a cidade, encontre os contatos e mande sua mensagem pelo WhatsApp com um clique.') : null,
+      h('div', { class: 'card pad search-form', onkeydown: onEnter },
+        h('div', { class: 'fields' },
+          h('label', { class: 'f grow' }, 'Serviço ou profissão', service, datalist),
+          h('label', { class: 'f' }, 'Cidade', h('input', { type: 'text', value: loc.city || '', placeholder: 'Ex.: Goiânia', oninput: (e) => { loc.city = e.target.value; } })),
+          h('label', { class: 'f sm-f' }, 'Estado', h('select', { onchange: (e) => { loc.state = e.target.value; } }, h('option', { value: '' }, '—'), UFS.map((u) => h('option', { selected: loc.state === u }, u)))),
+          h('label', { class: 'f' }, 'Bairro (opcional)', h('input', { type: 'text', value: loc.district || '', oninput: (e) => { loc.district = e.target.value; } })),
+          h('label', { class: 'f sm-f' }, 'CEP (opcional)', h('input', { type: 'text', value: loc.cep || '', inputmode: 'numeric', oninput: (e) => { loc.cep = e.target.value; } })),
+          h('button', { class: 'btn primary go', onclick: run }, 'Pesquisar')),
+        filtersBox,
+        h('button', { class: 'adv-toggle', onclick: () => { s.adv = !s.adv; more.classList.toggle('hidden', !s.adv); } }, '⚙ Mais opções e fontes'),
+        more)),
     out);
   if (id) loadSearch(id, out);
   return root;
