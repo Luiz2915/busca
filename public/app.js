@@ -266,10 +266,31 @@ function contactIcons(c) {
     c.socials.instagram ? ic('ig', 'Instagram') : null, c.socials.facebook ? ic('fb', 'Facebook') : null, c.socials.linkedin ? ic('in', 'LinkedIn') : null);
 }
 
+const escH = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+function rowHtml(c) {
+  const f = c.flags || {};
+  const wa = c.phones.find((p) => p.whatsapp === 'confirmed') || c.phones.find((p) => p.whatsapp);
+  const ic = (cls, label, title = '') => `<span class="ic ${cls}" title="${escH(title)}">${escH(label)}</span>`;
+  const contacts = [
+    c.phones[0] ? ic('', '☎ ' + c.phones[0].display) : ic('no', 'sem telefone'),
+    wa ? ic('wa' + (wa.whatsapp === 'likely' ? ' likely' : ''), 'WhatsApp', wa.whatsapp === 'likely' ? 'Provável: celular em cadastro comercial' : 'Confirmado') : '',
+    c.emails[0] ? ic('mail', '✉ ' + c.emails[0].value) : '', f.has_website ? ic('web', 'site') : '',
+    c.socials?.instagram ? ic('ig', 'Instagram') : '', c.socials?.facebook ? ic('fb', 'Facebook') : '', c.socials?.linkedin ? ic('in', 'LinkedIn') : '',
+  ].join('');
+  const done = state.contacted.has(c.id);
+  const waBtn = waPhone(c) ? `<button class="btn wa-btn sm${done ? ' done' : ''}">${WA_ICON}<span>${done ? ' Enviado' : ' WhatsApp'}</span></button>` : '';
+  const sub = [c.categories?.[0], c.cnpj].filter(Boolean).join(' · ');
+  return `<tr data-id="${escH(c.id)}"><td><input type="checkbox"${state.selected.has(c.id) ? ' checked' : ''}></td>`
+    + `<td><div class="name">${escH(c.name)}${done ? '<span class="bdg ok-bdg">contatado</span>' : ''}</div><div class="sub">${escH(sub)}</div>${c.rating ? `<div class="sub">★ ${escH(c.rating)}${c.reviews_count ? ` (${escH(c.reviews_count)})` : ''}</div>` : ''}</td>`
+    + `<td><div class="contact">${contacts}</div></td><td>${waBtn}</td>`
+    + `<td class="hide-sm"><div>${escH(c.address?.district || '')}</div><div class="sub">${escH([c.address?.city, c.address?.state].filter(Boolean).join(' - '))}</div></td>`
+    + `<td class="hide-sm"><div class="badges">${[...new Set(c.sources.map((x) => x.connector))].map((x) => `<span class="bdg">${escH(SOURCE_SHORT[x] || x)}</span>`).join('')}</div></td>`
+    + `<td class="hide-sm score">${escH(c.score ?? '')}</td></tr>`;
+}
+
 function renderResults(out, snap) {
   const res = snap.results;
   const st = snap.stats || {};
-  let shown = 300; // a tabela mostra aos poucos; exportar e mandar mensagem usam todos
   const srcSummary = Object.entries(st.sources || {}).map(([sid, x]) => h('span', { class: `src ${x.status}`, title: x.error || `${x.ms} ms` }, h('span', { class: 'dot' }), SOURCE_SHORT[sid] || x.name, x.count != null ? h('b', {}, String(x.count)) : null));
   const body = h('div', {});
   const selInfo = h('span', { class: 'small muted' });
@@ -278,18 +299,21 @@ function renderResults(out, snap) {
     if (!res.length) return mount(body, h('div', { class: 'card empty' }, h('h3', {}, 'Nenhuma empresa encontrada'), h('p', {}, 'Tente ampliar a área, remover filtros ou ativar mais fontes de dados.'), h('a', { href: '#/fontes' }, 'Ver fontes de dados →')));
     if (state.view === 'map') return mount(body, MapView(res));
     const all = h('input', { type: 'checkbox', onclick: (e) => { e.stopPropagation(); res.forEach((c) => (e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id))); draw(); updateSel(); } });
-    const page = res.slice(0, shown);
+    // tabela montada como texto de uma vez (milhares de linhas sem travar) e cliques tratados por delegação
+    const byId = new Map(res.map((c) => [String(c.id), c]));
+    const tbody = h('tbody', { html: res.map(rowHtml).join('') });
+    tbody.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-id]');
+      if (!tr) return;
+      const c = byId.get(tr.dataset.id);
+      if (e.target.matches('input[type=checkbox]')) { e.stopPropagation(); e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id); updateSel(); return; }
+      const wa = e.target.closest('.wa-btn');
+      if (wa) { e.stopPropagation(); openWhatsApp(c); wa.classList.add('done'); wa.lastChild.textContent = ' Enviado'; return; }
+      openCompany(c.id);
+    });
     mount(body, h('table', { class: 't' },
       h('thead', {}, h('tr', {}, h('th', { style: { width: '28px' } }, all), h('th', {}, 'Empresa'), h('th', {}, 'Contatos'), h('th', {}, ''), h('th', { class: 'hide-sm' }, 'Local'), h('th', { class: 'hide-sm' }, 'Fontes'), h('th', { class: 'hide-sm' }, 'Pont.'))),
-      h('tbody', {}, page.map((c) => h('tr', { onclick: () => openCompany(c.id) },
-        h('td', {}, h('input', { type: 'checkbox', checked: state.selected.has(c.id), onclick: (e) => { e.stopPropagation(); e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id); updateSel(); } })),
-        h('td', {}, h('div', { class: 'name' }, c.name, state.contacted.has(c.id) ? h('span', { class: 'bdg ok-bdg' }, 'contatado') : null), h('div', { class: 'sub' }, [c.categories?.[0], c.cnpj].filter(Boolean).join(' · ')), c.rating ? h('div', { class: 'sub' }, `★ ${c.rating}${c.reviews_count ? ` (${c.reviews_count})` : ''}`) : null),
-        h('td', {}, contactIcons(c)),
-        h('td', {}, waButton(c)),
-        h('td', { class: 'hide-sm' }, h('div', {}, c.address?.district || ''), h('div', { class: 'sub' }, [c.address?.city, c.address?.state].filter(Boolean).join(' - '))),
-        h('td', { class: 'hide-sm' }, h('div', { class: 'badges' }, [...new Set(c.sources.map((x) => x.connector))].map((x) => h('span', { class: 'bdg' }, SOURCE_SHORT[x] || x)))),
-        h('td', { class: 'hide-sm score' }, String(c.score ?? '')))))),
-      res.length > shown ? h('button', { class: 'btn more-btn', onclick: () => { shown += 300; draw(); } }, `Mostrar mais (${(res.length - shown).toLocaleString('pt-BR')} restantes)`) : null);
+      tbody));
   };
   const vs = h('div', { class: 'view-switch' }, [['table', 'Tabela'], ['map', 'Mapa']].map(([k, l]) => h('button', { class: state.view === k ? 'on' : '', onclick: (e) => { state.view = k; [...vs.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); draw(); } }, l)));
   mount(out,
