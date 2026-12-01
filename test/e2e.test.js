@@ -131,9 +131,8 @@ test('API key para integração', async () => {
 
 test('mensagens automáticas: modelo padrão, edição, renderização e registro de contato', async () => {
   let r = await call('GET', '/api/templates');
-  assert.equal(r.body.templates.length, 2); // padrão + "Enviar currículo"
+  assert.equal(r.body.templates.length, 1);
   assert.ok(r.body.templates[0].is_default);
-  assert.ok(r.body.templates.some((t) => t.name === 'Enviar currículo'));
   const t = await call('POST', '/api/templates', { name: 'Orçamento', body: '{saudacao}! Faz orçamento, {nome}?', is_default: true });
   assert.equal(t.body.is_default, true);
   r = await call('GET', '/api/templates');

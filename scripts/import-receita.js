@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Importa os dados abertos do CNPJ (Receita Federal) para a base local consultada pelo conector receita_local.
-// A base gerada pelo robô inclui todos os CNAEs da taxonomia (src/search/taxonomy.js e services.js): ao acrescentar segmentos, rode o robô de novo.
 //
 // 1. Baixe os arquivos do mês em https://arquivos.receitafederal.gov.br/dados/cnpj/dados_abertos_cnpj/
 //    (Estabelecimentos0..9.zip, Empresas0..9.zip, Municipios.zip, Cnaes.zip)
