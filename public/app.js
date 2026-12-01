@@ -112,7 +112,17 @@ function sendQueue(companies, { listId } = {}) {
 function route() {
   const app = $('#app');
   if (!state.user) return mount(app, AuthView());
-  const [, page = 'pesquisar', id] = location.hash.replace(/^#\/?/, '/').split('/');
+  const [path, qs = ''] = location.hash.replace(/^#\/?/, '/').split('?');
+  const [, page = 'pesquisar', id] = path.split('/');
+  const params = Object.fromEntries(new URLSearchParams(qs));
+  if (page === 'pesquisar' && (params.servico || params.cidade)) {
+    const f = (state.searchForm ||= { service: '', overrides: { filters: {}, location: {} }, sources: null, enrich: true, adv: false });
+    if (params.servico) f.service = params.servico;
+    if (params.cidade) f.overrides.location.city = params.cidade;
+    if (params.uf) f.overrides.location.state = params.uf.toUpperCase();
+    if (params.auto) state.autoRun = true;
+    history.replaceState(null, '', '#/pesquisar');
+  }
   const pages = { pesquisar: SearchView, listas: ListsView, historico: HistoryView, mensagens: MessagesView, fontes: SourcesView, conta: AccountView };
   mount(app, TopBar(page), h('main', {}, (pages[page] || SearchView)(id)));
 }
@@ -205,6 +215,7 @@ function SearchView(id) {
   const onEnter = (e) => { if (e.key === 'Enter') run(); };
 
   renderMore();
+  if (state.autoRun && !id) { state.autoRun = false; setTimeout(run, 0); }
   mount(root,
     h('div', { class: 'hero' },
       !id ? h('h1', { html: 'Encontre <em>quem faz o serviço</em> que você precisa' }) : null,

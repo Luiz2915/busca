@@ -13,12 +13,18 @@ export const DEFAULT_TEMPLATE = {
   body: '{saudacao}! Tudo bem? Encontrei o seu contato ({nome}) e gostaria de saber se você está atendendo como {servico} aqui em {cidade}. Pode me passar mais informações e valores?',
 };
 
+export const CV_TEMPLATE = {
+  name: 'Enviar currículo',
+  body: '{saudacao}! Meu nome é {meu_nome}, moro em {cidade} e estou em busca de uma oportunidade de jovem aprendiz / estágio na área de programação. Vocês estão contratando ou recebendo currículos? Posso enviar o meu por aqui. Meu currículo: (cole aqui o link do seu currículo)',
+};
+
 export function listTemplates(orgId) {
   const db = getDb();
   let rows = db.prepare('SELECT * FROM message_templates WHERE org_id = ? ORDER BY is_default DESC, name').all(orgId);
   if (!rows.length) {
     db.prepare('INSERT INTO message_templates (org_id, name, body, is_default) VALUES (?, ?, ?, 1)').run(orgId, DEFAULT_TEMPLATE.name, DEFAULT_TEMPLATE.body);
-    rows = db.prepare('SELECT * FROM message_templates WHERE org_id = ?').all(orgId);
+    db.prepare('INSERT INTO message_templates (org_id, name, body, is_default) VALUES (?, ?, ?, 0)').run(orgId, CV_TEMPLATE.name, CV_TEMPLATE.body);
+    rows = db.prepare('SELECT * FROM message_templates WHERE org_id = ? ORDER BY is_default DESC, name').all(orgId);
   }
   return rows.map((r) => ({ ...r, is_default: !!r.is_default }));
 }
