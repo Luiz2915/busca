@@ -201,3 +201,5 @@ details.cfg .grid { margin-top: 10px; }
 .search-form .go { padding: 9px 26px; font-size: 15px; }
 .search-form .adv { margin-top: 0; }
 .search-form .adv-toggle { margin-top: 0; justify-self: start; }
+
+.more-btn { display: block; margin: 14px auto 0; padding: 10px 22px; }

@@ -1,6 +1,7 @@
 // Micro-framework HTTP sem dependências: roteamento, JSON, cookies, arquivos estáticos, SSE.
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 export class HttpError extends Error {
   constructor(status, message, details) {
@@ -62,11 +63,21 @@ export function send(res, status, body, headers = {}) {
     return res.end();
   }
   if (typeof body === 'string' || Buffer.isBuffer(body)) {
+    if (body.length > 50000 && /\bgzip\b/.test(res.req?.headers['accept-encoding'] || '')) {
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+      return res.end(gzipSync(body));
+    }
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', ...headers });
     return res.end(body);
   }
+  const json = JSON.stringify(body);
+  // respostas grandes (ex.: 13 mil empresas) vão compactadas: ~10x menores
+  if (json.length > 50000 && /\bgzip\b/.test(res.req?.headers['accept-encoding'] || '')) {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', ...headers });
+    return res.end(gzipSync(json));
+  }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
-  res.end(JSON.stringify(body));
+  res.end(json);
 }
 
 const MIME = {

@@ -20,7 +20,7 @@ const CNPJ_ORDER = ['receita_local', 'brasilapi_cnpj', 'cnpj_ws'];
 export const getJob = (id) => jobs.get(id);
 
 export class SearchJob extends EventEmitter {
-  constructor({ orgId, userId, text, overrides = {}, sources, limit = 1000, enrich = true, fetchImpl }) {
+  constructor({ orgId, userId, text, overrides = {}, sources, limit = 50000, enrich = true, fetchImpl }) {
     super();
     this.setMaxListeners(50);
     this.id = randomUUID();
@@ -29,7 +29,7 @@ export class SearchJob extends EventEmitter {
     this.text = text || '';
     this.overrides = overrides;
     this.onlySources = sources;
-    this.limit = Math.min(Number(limit) || 1000, 3000);
+    this.limit = Math.min(Number(limit) || 50000, 50000); // sem limite prático: traz tudo que as fontes devolverem
     this.enrichEnabled = enrich !== false;
     this.fetchImpl = fetchImpl;
     this.status = 'pending';
@@ -106,7 +106,9 @@ export class SearchJob extends EventEmitter {
         companies.forEach((c, i) => { c.id = upsertCompany(this.orgId, c); insRes.run(this.id, c.id, i, c.score); });
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
-      this.results = companies.map((c) => ({ ...c, flags: flags(c) }));
+      // não guarda a lista na memória do processo: a leitura vem do banco (searchSnapshot)
+      this.results = companies.length > 2000 ? [] : companies.map((c) => ({ ...c, flags: flags(c) }));
+      this.resultCount = companies.length;
       this.status = this.ctrl.signal.aborted ? 'cancelled' : 'done';
       db.prepare("UPDATE searches SET status = ?, stats_json = ?, result_count = ?, finished_at = datetime('now') WHERE id = ?")
         .run(this.status, JSON.stringify({ ...this.stats, location: this.loc }), companies.length, this.id);
@@ -227,7 +229,18 @@ export function startSearch(opts) {
   return job;
 }
 
-export function searchSnapshot(orgId, id) {
+// Versão enxuta para a tabela (o detalhe completo vem de /api/companies/:id); full=true para exportar
+const slim = (c) => ({
+  id: c.id, name: c.name, legal_name: c.legal_name, cnpj: c.cnpj, categories: (c.categories || []).slice(0, 2),
+  phones: c.phones.map(({ e164, display, type, whatsapp }) => ({ e164, display, type, whatsapp })),
+  emails: c.emails.map(({ value }) => ({ value })), website: c.website,
+  socials: Object.fromEntries(Object.entries(c.socials || {}).map(([k, v]) => [k, { handle: v.handle, url: v.url }])),
+  address: { district: c.address?.district, city: c.address?.city, state: c.address?.state },
+  rating: c.rating, reviews_count: c.reviews_count, lat: c.lat, lng: c.lng,
+  sources: [...new Set(c.sources.map((x) => x.connector))].map((connector) => ({ connector })), score: c.score, flags: c.flags,
+});
+
+export function searchSnapshot(orgId, id, { full = false } = {}) {
   const db = getDb();
   const job = jobs.get(id);
   if (job && job.orgId === orgId && (job.status === 'running' || job.status === 'pending')) {
@@ -238,10 +251,16 @@ export function searchSnapshot(orgId, id) {
   const rows = db.prepare(`SELECT c.id, c.data_json, r.score FROM search_results r JOIN companies c ON c.id = r.company_id WHERE r.search_id = ? ORDER BY r.rank`).all(id);
   const stats = JSON.parse(s.stats_json || '{}');
   const sup = suppressionFilter(orgId);
+  const qf = JSON.parse(s.query_json).filters || {};
+  const results = [];
+  for (const r of rows) {
+    const c = sup(JSON.parse(r.data_json));
+    if (!c || !passesFilters(c, qf)) continue;
+    const item = { id: r.id, ...c, score: r.score, flags: flags(c) };
+    results.push(full ? item : slim(item));
+  }
   return {
     id, status: s.status, text: s.query_text, query: JSON.parse(s.query_json), stats, location: stats.location || null,
-    created_at: s.created_at, finished_at: s.finished_at,
-    results: rows.map((r) => sup(JSON.parse(r.data_json)) && { id: r.id, ...sup(JSON.parse(r.data_json)), score: r.score })
-      .filter(Boolean).filter((c) => passesFilters(c, JSON.parse(s.query_json).filters || {})).map((c) => ({ ...c, flags: flags(c) })),
+    created_at: s.created_at, finished_at: s.finished_at, results,
   };
 }

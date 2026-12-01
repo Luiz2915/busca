@@ -134,6 +134,10 @@ const MIGRATIONS = [
   );
   CREATE INDEX contact_log_company ON contact_log(org_id, company_id);
   `,
+  // 4 — índice para achar a empresa pela fonte (sem ele, salvar 10 mil resultados varria a tabela inteira a cada um)
+  `
+  CREATE INDEX IF NOT EXISTS company_sources_ext ON company_sources(connector_id, external_id);
+  `,
 ];
 
 export function getDb() {

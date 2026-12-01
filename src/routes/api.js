@@ -152,7 +152,7 @@ router.get('/api/searches/:id/events', ({ user, params, res, req }) => {
   req.on('close', () => j.off('event', on));
 });
 router.get('/api/searches/:id/export', ({ user, params, res, query }) => {
-  const s = searchSnapshot(user.org_id, params.id);
+  const s = searchSnapshot(user.org_id, params.id, { full: true });
   if (!s) throw new HttpError(404, 'Pesquisa não encontrada');
   audit(user.org_id, user.id, 'search.export', { id: params.id, count: s.results.length });
   if (query.format === 'json') return send(res, 200, s.results, { 'Content-Disposition': `attachment; filename="busca-${params.id.slice(0, 8)}.json"` });

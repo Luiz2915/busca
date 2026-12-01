@@ -269,6 +269,7 @@ function contactIcons(c) {
 function renderResults(out, snap) {
   const res = snap.results;
   const st = snap.stats || {};
+  let shown = 300; // a tabela mostra aos poucos; exportar e mandar mensagem usam todos
   const srcSummary = Object.entries(st.sources || {}).map(([sid, x]) => h('span', { class: `src ${x.status}`, title: x.error || `${x.ms} ms` }, h('span', { class: 'dot' }), SOURCE_SHORT[sid] || x.name, x.count != null ? h('b', {}, String(x.count)) : null));
   const body = h('div', {});
   const selInfo = h('span', { class: 'small muted' });
@@ -277,22 +278,24 @@ function renderResults(out, snap) {
     if (!res.length) return mount(body, h('div', { class: 'card empty' }, h('h3', {}, 'Nenhuma empresa encontrada'), h('p', {}, 'Tente ampliar a área, remover filtros ou ativar mais fontes de dados.'), h('a', { href: '#/fontes' }, 'Ver fontes de dados →')));
     if (state.view === 'map') return mount(body, MapView(res));
     const all = h('input', { type: 'checkbox', onclick: (e) => { e.stopPropagation(); res.forEach((c) => (e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id))); draw(); updateSel(); } });
+    const page = res.slice(0, shown);
     mount(body, h('table', { class: 't' },
       h('thead', {}, h('tr', {}, h('th', { style: { width: '28px' } }, all), h('th', {}, 'Empresa'), h('th', {}, 'Contatos'), h('th', {}, ''), h('th', { class: 'hide-sm' }, 'Local'), h('th', { class: 'hide-sm' }, 'Fontes'), h('th', { class: 'hide-sm' }, 'Pont.'))),
-      h('tbody', {}, res.map((c) => h('tr', { onclick: () => openCompany(c.id) },
+      h('tbody', {}, page.map((c) => h('tr', { onclick: () => openCompany(c.id) },
         h('td', {}, h('input', { type: 'checkbox', checked: state.selected.has(c.id), onclick: (e) => { e.stopPropagation(); e.target.checked ? state.selected.add(c.id) : state.selected.delete(c.id); updateSel(); } })),
         h('td', {}, h('div', { class: 'name' }, c.name, state.contacted.has(c.id) ? h('span', { class: 'bdg ok-bdg' }, 'contatado') : null), h('div', { class: 'sub' }, [c.categories?.[0], c.cnpj].filter(Boolean).join(' · ')), c.rating ? h('div', { class: 'sub' }, `★ ${c.rating}${c.reviews_count ? ` (${c.reviews_count})` : ''}`) : null),
         h('td', {}, contactIcons(c)),
         h('td', {}, waButton(c)),
         h('td', { class: 'hide-sm' }, h('div', {}, c.address?.district || ''), h('div', { class: 'sub' }, [c.address?.city, c.address?.state].filter(Boolean).join(' - '))),
         h('td', { class: 'hide-sm' }, h('div', { class: 'badges' }, [...new Set(c.sources.map((x) => x.connector))].map((x) => h('span', { class: 'bdg' }, SOURCE_SHORT[x] || x)))),
-        h('td', { class: 'hide-sm score' }, String(c.score ?? '')))))));
+        h('td', { class: 'hide-sm score' }, String(c.score ?? '')))))),
+      res.length > shown ? h('button', { class: 'btn more-btn', onclick: () => { shown += 300; draw(); } }, `Mostrar mais (${(res.length - shown).toLocaleString('pt-BR')} restantes)`) : null);
   };
   const vs = h('div', { class: 'view-switch' }, [['table', 'Tabela'], ['map', 'Mapa']].map(([k, l]) => h('button', { class: state.view === k ? 'on' : '', onclick: (e) => { state.view = k; [...vs.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); draw(); } }, l)));
   mount(out,
     (st.warnings || []).length ? h('div', { class: 'warn-box' }, st.warnings.join(' · ')) : null,
     h('div', { class: 'results-head' },
-      h('div', {}, h('h2', {}, `${res.length} empresa${res.length === 1 ? '' : 's'}`), h('div', { class: 'small muted' }, `${st.raw ?? 0} registros brutos → ${st.merged ?? 0} únicos → ${st.afterFilters ?? res.length} após filtros`)),
+      h('div', {}, h('h2', {}, `${res.length.toLocaleString('pt-BR')} empresa${res.length === 1 ? '' : 's'}`), h('div', { class: 'small muted' }, `${st.raw ?? 0} registros brutos → ${st.merged ?? 0} únicos → ${st.afterFilters ?? res.length} após filtros`)),
       h('div', { class: 'actions' }, selInfo, templatePicker(), vs,
         h('button', { class: 'btn wa-btn', onclick: () => sendQueue(state.selected.size ? res.filter((c) => state.selected.has(c.id)) : res) }, h('span', { html: WA_ICON }), state.selected.size ? ' Mandar mensagem às selecionadas' : ' Mandar mensagem a todos'),
         h('button', { class: 'btn', onclick: () => addToListModal(state.selected.size ? [...state.selected] : res.map((c) => c.id)) }, state.selected.size ? '＋ Adicionar selecionadas à lista' : '＋ Salvar todas em lista'),

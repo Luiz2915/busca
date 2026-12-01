@@ -90,7 +90,7 @@ export class ReceitaLocal extends Connector {
     try { return !!getRfDb()?.prepare('SELECT 1 FROM rf_estabelecimentos LIMIT 1').get(); } catch { return false; }
   }
 
-  async search(q, loc, { limit = 1000 } = {}) {
+  async search(q, loc, { limit = 50000 } = {}) {
     if (!this.available()) { const st = rfStatus(); throw new ConnectorError(st.state === 'downloading' ? 'Base da Receita ainda está sendo baixada — tente em alguns minutos' : st.message, { code: 'not_configured' }); }
     const where = [], args = [];
     const useFts = !!(q.name || (q.terms && !q.segment?.cnae?.length));
