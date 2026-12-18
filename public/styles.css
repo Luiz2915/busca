@@ -203,3 +203,8 @@ details.cfg .grid { margin-top: 10px; }
 .search-form .adv-toggle { margin-top: 0; justify-self: start; }
 
 .more-btn { display: block; margin: 14px auto 0; padding: 10px 22px; }
+
+/* Botão de suporte (WhatsApp) fixo em todas as telas */
+.support { position: fixed; right: 18px; bottom: 18px; z-index: 120; display: inline-flex; align-items: center; gap: 8px; background: #1fa855; color: #fff; border-radius: 999px; padding: 11px 18px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.18); text-decoration: none; min-height: 44px; }
+.support:hover { background: #128c4a; text-decoration: none; }
+@media (max-width: 600px) { .support span { display: none; } .support { padding: 12px; } }
