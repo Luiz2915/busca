@@ -59,6 +59,16 @@ export const rfStatus = () => {
 
 /** Baixa a base pronta (RF_DATA_URL, .db.gz) se ainda não existir. Roda em segundo plano na inicialização. */
 export async function ensureRfData(url = process.env.RF_DATA_URL) {
+  // falhas de rede passageiras: tenta até 6 vezes, 30 s entre tentativas
+  for (let i = 1; i <= 6; i++) {
+    await downloadOnce(url);
+    if (!url || existsSync(RF_FILE) || status.state !== 'error') return;
+    console.warn(`[receita] nova tentativa em 30 s (${i}/6)`);
+    await new Promise((r) => setTimeout(r, 30000));
+  }
+}
+
+async function downloadOnce(url) {
   if (!url || existsSync(RF_FILE) || status.state === 'downloading') return;
   const tmp = RF_FILE + '.part';
   status = { state: 'downloading', message: 'Baixando base da Receita…' };
@@ -73,7 +83,7 @@ export async function ensureRfData(url = process.env.RF_DATA_URL) {
     console.log(`[receita] base carregada: ${s.count?.toLocaleString('pt-BR')} estabelecimentos (${(statSync(RF_FILE).size / 1e6).toFixed(0)} MB)`);
   } catch (e) {
     try { unlinkSync(tmp); } catch {}
-    status = { state: 'error', message: `Falha ao baixar base da Receita: ${e.message}` };
+    status = { state: 'error', message: `Falha ao baixar base da Receita: ${e.cause?.code || ''} ${e.message}`.replace(/\s+/g, ' ') };
     console.warn('[receita]', status.message);
   }
 }
