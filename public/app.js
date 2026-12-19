@@ -60,6 +60,9 @@ function waLink(phone, text) {
   const n = phone.e164.replace(/\D/g, '');
   return store.get('busca.waMode', 'app') === 'web' ? `https://web.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(text)}` : `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
 }
+/** Marcações de "enviado" ficam no navegador (grátis, por aparelho), além do que o servidor já tiver. */
+function loadContacted() { try { return JSON.parse(store.get('busca.contacted', '[]')) || []; } catch { return []; } }
+function saveContacted() { store.set('busca.contacted', JSON.stringify([...state.contacted])); }
 /** Abre a conversa no WhatsApp com a mensagem já escrita (a pessoa só aperta enviar). */
 function openWhatsApp(c, { text, listId } = {}) {
   const phone = waPhone(c);
@@ -67,6 +70,7 @@ function openWhatsApp(c, { text, listId } = {}) {
   const msg = text ?? renderMsg(currentTemplate()?.body, c);
   window.open(waLink(phone, msg), '_blank', 'noopener');
   state.contacted.add(c.id);
+  saveContacted();
   if (c.id) api('/api/contacts', { method: 'POST', body: { company_id: c.id, template_id: currentTemplate()?.id, phone: phone.e164, list_id: listId } }).catch(() => {});
 }
 function waButton(c, opts = {}) {
@@ -576,10 +580,10 @@ async function boot() {
   try {
     const me = await api('/api/me');
     state.user = me.user; state.org = me.org;
-    const [tax, conns, tpl, contacted] = await Promise.all([api('/api/taxonomy'), api('/api/connectors'), api('/api/templates'), api('/api/contacts')]);
+    const [tax, conns, tpl, contacted] = await Promise.all([api('/api/taxonomy'), api('/api/connectors'), api('/api/templates'), api('/api/contacts').catch(() => [])]);
     state.taxonomy = tax; state.connectors = conns.connectors;
     state.templates = tpl.templates; state.variables = tpl.variables; state.templateId = Number(store.get('busca.tpl', 0)) || null;
-    state.contacted = new Set(contacted);
+    state.contacted = new Set([...loadContacted(), ...contacted]);
   } catch { state.user = null; }
   route();
 }
