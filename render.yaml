@@ -5,7 +5,7 @@ services:
     name: busca-api
     runtime: node
     plan: free               # para guardar os dados: plan starter + bloco disk abaixo
-    buildCommand: "echo sem dependencias"
+    buildCommand: "npm ci"
     startCommand: "node --disable-warning=ExperimentalWarning src/server.js"
     healthCheckPath: /api/health
     envVars:
