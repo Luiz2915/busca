@@ -1,5 +1,5 @@
 // Resolve o local da pesquisa (CEP, bairro, cidade, estado) em coordenadas, raio e área de busca.
-import { getDb } from '../db/index.js';
+import { getDb, tx } from '../db/index.js';
 import { cache } from '../core/infra.js';
 import { norm, haversine } from '../core/text.js';
 import { UFS } from '../core/model.js';
@@ -12,26 +12,25 @@ let ibgeLoading = null;
 /** Garante a tabela de municípios do IBGE (carrega uma vez, sob demanda). */
 export async function ensureMunicipios(orgId) {
   const db = getDb();
-  if (db.prepare('SELECT 1 FROM municipios LIMIT 1').get()) return true;
+  if (await db.get('SELECT 1 FROM municipios LIMIT 1')) return true;
   if (!ibgeLoading) {
     ibgeLoading = (async () => {
-      const c = instantiate(orgId, 'ibge');
+      const c = await instantiate(orgId, 'ibge');
       if (!c) return false;
       const list = await c.municipios();
-      const ins = db.prepare('INSERT OR REPLACE INTO municipios (ibge_id, nome, nome_norm, uf) VALUES (?, ?, ?, ?)');
-      db.exec('BEGIN');
-      for (const m of list) ins.run(m.ibge_id, m.nome, norm(m.nome), m.uf);
-      db.exec('COMMIT');
+      await tx(async (t) => {
+        for (const m of list) await t.run('INSERT OR REPLACE INTO municipios (ibge_id, nome, nome_norm, uf) VALUES (?, ?, ?, ?)', m.ibge_id, m.nome, norm(m.nome), m.uf);
+      });
       return true;
     })().catch((e) => { console.warn('[ibge] não foi possível carregar municípios:', e.message); ibgeLoading = null; return false; });
   }
   return ibgeLoading;
 }
 
-export function findMunicipio(name, uf) {
+export async function findMunicipio(name, uf) {
   const db = getDb();
   const n = norm(name);
-  const rows = db.prepare('SELECT * FROM municipios WHERE nome_norm = ?' + (uf ? ' AND uf = ?' : '')).all(...(uf ? [n, uf] : [n]));
+  const rows = await db.all('SELECT * FROM municipios WHERE nome_norm = ?' + (uf ? ' AND uf = ?' : ''), ...(uf ? [n, uf] : [n]));
   if (rows.length === 1) return rows[0];
   if (rows.length > 1) {
     // homônimos: prefere o de UF informada ou o mais populoso conhecido
@@ -43,14 +42,14 @@ export function findMunicipio(name, uf) {
 
 async function geocode(orgId, text, signal) {
   const key = 'geo:' + norm(text);
-  const hit = cache.get(key);
+  const hit = await cache.get(key);
   if (hit !== undefined) return hit;
   const order = ['google_places', 'here', 'osm_photon', 'osm_nominatim'];
-  const geos = activeConnectors(orgId, 'geocode').sort((a, b) => (order.indexOf(a.id) + 99) % 99 - (order.indexOf(b.id) + 99) % 99);
+  const geos = (await activeConnectors(orgId, 'geocode')).sort((a, b) => (order.indexOf(a.id) + 99) % 99 - (order.indexOf(b.id) + 99) % 99);
   for (const g of geos) {
     try {
-      const r = await instantiate(orgId, g.id, { signal }).geocode(text);
-      if (r) { cache.set(key, { ...r, provider: g.id }, 30 * 86400); return { ...r, provider: g.id }; }
+      const r = await (await instantiate(orgId, g.id, { signal })).geocode(text);
+      if (r) { await cache.set(key, { ...r, provider: g.id }, 30 * 86400); return { ...r, provider: g.id }; }
     } catch (e) {
       console.warn(`[geocode] ${g.id}: ${e.message}`);
     }
@@ -71,10 +70,10 @@ export async function resolveLocation(orgId, loc = {}, { signal } = {}) {
   const out = { city: loc.city || null, state: loc.state || null, district: loc.district || null, cep: loc.cep || null, lat: null, lng: null, radius_m: null, bbox: null, ibge_id: null, ddd: null, label: null, precision: 'none', warnings: [] };
 
   if (out.cep) {
-    const v = activeConnectors(orgId, 'cep')[0];
+    const v = (await activeConnectors(orgId, 'cep'))[0];
     if (v) {
       try {
-        const r = await instantiate(orgId, v.id, { signal }).cep(out.cep);
+        const r = await (await instantiate(orgId, v.id, { signal })).cep(out.cep);
         if (r) Object.assign(out, { city: out.city || r.city, state: out.state || r.state, district: out.district || r.district, ibge_id: r.ibge_id, ddd: r.ddd, street: r.street });
         else out.warnings.push(`CEP ${out.cep} não encontrado`);
       } catch (e) { out.warnings.push(`ViaCEP indisponível: ${e.message}`); }
@@ -83,9 +82,9 @@ export async function resolveLocation(orgId, loc = {}, { signal } = {}) {
 
   if (out.city) {
     await ensureMunicipios(orgId);
-    const m = findMunicipio(out.city, out.state);
+    const m = await findMunicipio(out.city, out.state);
     if (m) Object.assign(out, { city: m.nome, state: m.uf, ibge_id: out.ibge_id || m.ibge_id });
-    else if (loc.unverified && getDb().prepare('SELECT 1 FROM municipios LIMIT 1').get()) out.warnings.push(`Cidade "${out.city}" não reconhecida na base do IBGE`);
+    else if (loc.unverified && await getDb().get('SELECT 1 FROM municipios LIMIT 1')) out.warnings.push(`Cidade "${out.city}" não reconhecida na base do IBGE`);
   }
 
   const parts = [out.street && out.cep ? out.street : null, out.district, out.city, out.state ? UFS[out.state] : null, 'Brasil'].filter(Boolean);

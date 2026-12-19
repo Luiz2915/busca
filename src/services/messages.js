@@ -1,5 +1,5 @@
 // Modelos de mensagem com variáveis e registro de contatos feitos pelo WhatsApp.
-import { getDb } from '../db/index.js';
+import { getDb, tx } from '../db/index.js';
 import { HttpError } from '../http/server-kit.js';
 import { onlyDigits } from '../core/text.js';
 
@@ -13,12 +13,12 @@ export const DEFAULT_TEMPLATE = {
   body: '{saudacao}! Tudo bem? Encontrei o seu contato ({nome}) e gostaria de saber se você está atendendo como {servico} aqui em {cidade}. Pode me passar mais informações e valores?',
 };
 
-export function listTemplates(orgId) {
+export async function listTemplates(orgId) {
   const db = getDb();
-  let rows = db.prepare('SELECT * FROM message_templates WHERE org_id = ? ORDER BY is_default DESC, name').all(orgId);
+  let rows = await db.all('SELECT * FROM message_templates WHERE org_id = ? ORDER BY is_default DESC, name', orgId);
   if (!rows.length) {
-    db.prepare('INSERT INTO message_templates (org_id, name, body, is_default) VALUES (?, ?, ?, 1)').run(orgId, DEFAULT_TEMPLATE.name, DEFAULT_TEMPLATE.body);
-    rows = db.prepare('SELECT * FROM message_templates WHERE org_id = ?').all(orgId);
+    await db.run('INSERT INTO message_templates (org_id, name, body, is_default) VALUES (?, ?, ?, 1)', orgId, DEFAULT_TEMPLATE.name, DEFAULT_TEMPLATE.body);
+    rows = await db.all('SELECT * FROM message_templates WHERE org_id = ?', orgId);
   }
   return rows.map((r) => ({ ...r, is_default: !!r.is_default }));
 }
@@ -29,31 +29,29 @@ function validate({ name, body }) {
   if (String(body).length > 3000) throw new HttpError(400, 'Mensagem muito longa (máx. 3000 caracteres)');
 }
 
-export function saveTemplate(orgId, id, { name, body, is_default }) {
+export async function saveTemplate(orgId, id, { name, body, is_default }) {
   validate({ name, body });
-  const db = getDb();
-  db.exec('BEGIN');
-  try {
-    if (is_default) db.prepare('UPDATE message_templates SET is_default = 0 WHERE org_id = ?').run(orgId);
+  const tid = await tx(async (t) => {
+    if (is_default) await t.run('UPDATE message_templates SET is_default = 0 WHERE org_id = ?', orgId);
     let tid = id;
     if (id) {
-      const r = db.prepare("UPDATE message_templates SET name = ?, body = ?, is_default = COALESCE(?, is_default), updated_at = datetime('now') WHERE id = ? AND org_id = ?")
-        .run(name.trim(), body, is_default === undefined ? null : is_default ? 1 : 0, id, orgId);
+      const r = await t.run("UPDATE message_templates SET name = ?, body = ?, is_default = COALESCE(?, is_default), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        name.trim(), body, is_default === undefined ? null : is_default ? 1 : 0, id, orgId);
       if (!r.changes) throw new HttpError(404, 'Mensagem não encontrada');
     } else {
-      tid = Number(db.prepare('INSERT INTO message_templates (org_id, name, body, is_default) VALUES (?, ?, ?, ?)').run(orgId, name.trim(), body, is_default ? 1 : 0).lastInsertRowid);
+      tid = (await t.run('INSERT INTO message_templates (org_id, name, body, is_default) VALUES (?, ?, ?, ?)', orgId, name.trim(), body, is_default ? 1 : 0)).lastInsertRowid;
     }
-    if (!db.prepare('SELECT 1 FROM message_templates WHERE org_id = ? AND is_default = 1').get(orgId)) db.prepare('UPDATE message_templates SET is_default = 1 WHERE id = ?').run(tid);
-    db.exec('COMMIT');
-    return listTemplates(orgId).find((t) => t.id === tid);
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+    if (!(await t.get('SELECT 1 FROM message_templates WHERE org_id = ? AND is_default = 1', orgId))) await t.run('UPDATE message_templates SET is_default = 1 WHERE id = ?', tid);
+    return tid;
+  });
+  return (await listTemplates(orgId)).find((t) => t.id === tid);
 }
 
-export function deleteTemplate(orgId, id) {
+export async function deleteTemplate(orgId, id) {
   const db = getDb();
-  db.prepare('DELETE FROM message_templates WHERE id = ? AND org_id = ?').run(id, orgId);
-  if (!db.prepare('SELECT 1 FROM message_templates WHERE org_id = ? AND is_default = 1').get(orgId)) {
-    db.prepare('UPDATE message_templates SET is_default = 1 WHERE id = (SELECT id FROM message_templates WHERE org_id = ? ORDER BY id LIMIT 1)').run(orgId);
+  await db.run('DELETE FROM message_templates WHERE id = ? AND org_id = ?', id, orgId);
+  if (!(await db.get('SELECT 1 FROM message_templates WHERE org_id = ? AND is_default = 1', orgId))) {
+    await db.run('UPDATE message_templates SET is_default = 1 WHERE id = (SELECT id FROM message_templates WHERE org_id = ? ORDER BY id LIMIT 1)', orgId);
   }
 }
 
@@ -81,15 +79,15 @@ export function waUrl(e164, text, mode = 'app') {
   return mode === 'web' ? `https://web.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(text)}` : `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
 }
 
-export function logContact(user, { company_id, template_id, phone, list_id }) {
+export async function logContact(user, { company_id, template_id, phone, list_id }) {
   const db = getDb();
-  if (!db.prepare('SELECT 1 FROM companies WHERE id = ? AND org_id = ?').get(company_id, user.org_id)) throw new HttpError(404, 'Empresa não encontrada');
-  db.prepare('INSERT INTO contact_log (org_id, user_id, company_id, phone, template_id) VALUES (?, ?, ?, ?, ?)').run(user.org_id, user.id, company_id, phone || null, template_id || null);
-  if (list_id) db.prepare(`UPDATE list_items SET status = 'contatado' WHERE list_id = ? AND company_id = ? AND status = 'novo'
-    AND list_id IN (SELECT id FROM lists WHERE org_id = ?)`).run(list_id, company_id, user.org_id);
+  if (!(await db.get('SELECT 1 FROM companies WHERE id = ? AND org_id = ?', company_id, user.org_id))) throw new HttpError(404, 'Empresa não encontrada');
+  await db.run('INSERT INTO contact_log (org_id, user_id, company_id, phone, template_id) VALUES (?, ?, ?, ?, ?)', user.org_id, user.id, company_id, phone || null, template_id || null);
+  if (list_id) await db.run(`UPDATE list_items SET status = 'contatado' WHERE list_id = ? AND company_id = ? AND status = 'novo'
+    AND list_id IN (SELECT id FROM lists WHERE org_id = ?)`, list_id, company_id, user.org_id);
   return { ok: true };
 }
 
-export function contactedIds(orgId) {
-  return new Set(getDb().prepare('SELECT DISTINCT company_id FROM contact_log WHERE org_id = ?').all(orgId).map((r) => r.company_id));
+export async function contactedIds(orgId) {
+  return new Set((await getDb().all('SELECT DISTINCT company_id FROM contact_log WHERE org_id = ?', orgId)).map((r) => r.company_id));
 }

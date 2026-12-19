@@ -14,5 +14,8 @@
     "maintenance": "node --disable-warning=ExperimentalWarning scripts/maintenance.js"
   },
   "license": "UNLICENSED",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "@libsql/client": "^0.18.0"
+  }
 }

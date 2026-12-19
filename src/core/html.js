@@ -79,13 +79,13 @@ export function parseRobots(txt, ua = 'BuscaBot') {
 export async function robotsAllows(http, url) {
   const u = new URL(url);
   const key = 'robots:' + u.origin;
-  let txt = cache.get(key);
+  let txt = await cache.get(key);
   if (txt === undefined) {
     try {
       const res = await http.request(u.origin + '/robots.txt', { raw: true, retries: 0, timeoutMs: 6000 });
       txt = res.ok ? (await res.text()).slice(0, 200000) : '';
     } catch { txt = ''; }
-    cache.set(key, txt, 86400);
+    await cache.set(key, txt, 86400);
   }
   return parseRobots(txt)(u.pathname + u.search);
 }

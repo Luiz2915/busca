@@ -56,42 +56,44 @@ export const allConnectorClasses = () => [...registry.values()];
 export const connectorLoadErrors = () => loadErrors;
 
 function settingsRow(orgId, id) {
-  return getDb().prepare('SELECT * FROM connector_settings WHERE org_id = ? AND connector_id = ?').get(orgId, id);
+  return getDb().get('SELECT * FROM connector_settings WHERE org_id = ? AND connector_id = ?', orgId, id);
 }
 
-function credsFor(orgId, id) {
-  const row = settingsRow(orgId, id);
+async function credsFor(orgId, id) {
+  const row = await settingsRow(orgId, id);
   try { return row?.credentials_enc ? decrypt(row.credentials_enc) : {}; } catch { return {}; }
 }
 
 /** Situação de cada conector para a organização (sem expor segredos). */
-export function listConnectors(orgId) {
-  return allConnectorClasses().map((C) => {
+export async function listConnectors(orgId) {
+  const out = [];
+  for (const C of allConnectorClasses()) {
     const m = C.meta;
-    const row = settingsRow(orgId, m.id);
-    const creds = credsFor(orgId, m.id);
+    const row = await settingsRow(orgId, m.id);
+    const creds = await credsFor(orgId, m.id);
     const missing = (m.auth || []).filter((a) => a.required !== false && !creds[a.key] && !process.env[a.key]).map((a) => a.key);
     const opts = json.parse(row?.options_json, {});
     const optionsOk = C.isConfigured ? C.isConfigured(opts) : true;
     if (!optionsOk) missing.push('opções');
     const configured = missing.length === 0;
     const enabled = row ? !!row.enabled : !!m.defaultEnabled && configured;
-    return {
+    out.push({
       ...m,
       enabled,
       configured,
       missing,
       credentials: Object.fromEntries((m.auth || []).map((a) => [a.key, creds[a.key] ? (a.secret === false ? creds[a.key] : '••••' + String(creds[a.key]).slice(-4)) : process.env[a.key] ? '(variável de ambiente)' : null])),
       options: opts,
-    };
-  }).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+    });
+  }
+  return out.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
 }
 
-export function updateConnectorSettings(orgId, id, { enabled, credentials, options }) {
+export async function updateConnectorSettings(orgId, id, { enabled, credentials, options }) {
   const C = getConnectorClass(id);
   if (!C) return null;
-  const row = settingsRow(orgId, id);
-  const current = credsFor(orgId, id);
+  const row = await settingsRow(orgId, id);
+  const current = await credsFor(orgId, id);
   let nextCreds = current;
   if (credentials && typeof credentials === 'object') {
     nextCreds = { ...current };
@@ -103,22 +105,22 @@ export function updateConnectorSettings(orgId, id, { enabled, credentials, optio
   }
   const en = enabled === undefined ? (row ? row.enabled : (C.meta.defaultEnabled ? 1 : 0)) : enabled ? 1 : 0;
   const opts = options === undefined ? json.parse(row?.options_json, {}) : options;
-  getDb().prepare(`INSERT INTO connector_settings (org_id, connector_id, enabled, credentials_enc, options_json, updated_at)
+  await getDb().run(`INSERT INTO connector_settings (org_id, connector_id, enabled, credentials_enc, options_json, updated_at)
     VALUES (?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT (org_id, connector_id) DO UPDATE SET enabled = excluded.enabled, credentials_enc = excluded.credentials_enc,
-      options_json = excluded.options_json, updated_at = excluded.updated_at`)
-    .run(orgId, id, en, Object.keys(nextCreds).length ? encrypt(nextCreds) : null, JSON.stringify(opts || {}));
-  return listConnectors(orgId).find((c) => c.id === id);
+      options_json = excluded.options_json, updated_at = excluded.updated_at`,
+    orgId, id, en, Object.keys(nextCreds).length ? encrypt(nextCreds) : null, JSON.stringify(opts || {}));
+  return (await listConnectors(orgId)).find((c) => c.id === id);
 }
 
-export function instantiate(orgId, id, { signal, fetchImpl } = {}) {
+export async function instantiate(orgId, id, { signal, fetchImpl } = {}) {
   const C = getConnectorClass(id);
   if (!C) return null;
-  const row = settingsRow(orgId, id);
-  return new C({ orgId, credentials: credsFor(orgId, id), options: json.parse(row?.options_json, {}), signal, fetchImpl });
+  const row = await settingsRow(orgId, id);
+  return new C({ orgId, credentials: await credsFor(orgId, id), options: json.parse(row?.options_json, {}), signal, fetchImpl });
 }
 
 /** Conectores ativos que suportam a capacidade pedida. */
-export function activeConnectors(orgId, capability, only) {
-  return listConnectors(orgId).filter((c) => c.enabled && c.configured && c.capabilities.includes(capability) && (!only?.length || only.includes(c.id)));
+export async function activeConnectors(orgId, capability, only) {
+  return (await listConnectors(orgId)).filter((c) => c.enabled && c.configured && c.capabilities.includes(capability) && (!only?.length || only.includes(c.id)));
 }

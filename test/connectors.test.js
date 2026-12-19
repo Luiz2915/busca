@@ -7,13 +7,13 @@ import { join } from 'node:path';
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'busca-conn-'));
 const { installMockFetch, calls } = await import('./helpers/mock-fetch.js');
 const { loadConnectors, getConnectorClass, allConnectorClasses } = await import('../src/connectors/registry.js');
-const { getDb } = await import('../src/db/index.js');
+const { initDb } = await import('../src/db/index.js');
 
 const LOC = { city: 'Goiânia', state: 'GO', lat: -16.6869, lng: -49.2648, radius_m: 15000, bbox: [-16.83, -49.45, -16.55, -49.1], ddd: '62' };
 const Q = { terms: 'dentistas', segment: { id: 'dentista', label: 'Clínica odontológica', osm: [['amenity', 'dentist']], google: 'dentist', cnae: ['8630504'] }, filters: {} };
 const make = (id, credentials = {}, options = {}) => new (getConnectorClass(id))({ orgId: 1, credentials, options });
 
-before(async () => { getDb(); installMockFetch(); await loadConnectors(); });
+before(async () => { await initDb(); installMockFetch(); await loadConnectors(); });
 
 test('registro carrega conectores JS e manifestos JSON', () => {
   const ids = allConnectorClasses().map((c) => c.meta.id);

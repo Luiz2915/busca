@@ -7,53 +7,55 @@ import { suppressionFilter } from '../search/filters.js';
 export const LIST_STATUSES = ['novo', 'contatado', 'em negociação', 'cliente', 'descartado'];
 
 export function listLists(orgId) {
-  return getDb().prepare(`SELECT l.*, (SELECT count(*) FROM list_items i WHERE i.list_id = l.id) AS items
-    FROM lists l WHERE l.org_id = ? ORDER BY l.created_at DESC`).all(orgId);
+  return getDb().all(`SELECT l.*, (SELECT count(*) FROM list_items i WHERE i.list_id = l.id) AS items
+    FROM lists l WHERE l.org_id = ? ORDER BY l.created_at DESC`, orgId);
 }
 
-export function createList(user, { name, description }) {
+export async function createList(user, { name, description }) {
   if (!name?.trim()) throw new HttpError(400, 'Informe o nome da lista');
-  const r = getDb().prepare('INSERT INTO lists (org_id, user_id, name, description) VALUES (?, ?, ?, ?)').run(user.org_id, user.id, name.trim(), description || null);
+  const r = await getDb().run('INSERT INTO lists (org_id, user_id, name, description) VALUES (?, ?, ?, ?)', user.org_id, user.id, name.trim(), description || null);
   return getList(user.org_id, Number(r.lastInsertRowid));
 }
 
-export function getList(orgId, id) {
+export async function getList(orgId, id) {
   const db = getDb();
-  const l = db.prepare('SELECT * FROM lists WHERE id = ? AND org_id = ?').get(id, orgId);
+  const l = await db.get('SELECT * FROM lists WHERE id = ? AND org_id = ?', id, orgId);
   if (!l) return null;
-  const sup = suppressionFilter(orgId);
-  const items = db.prepare(`SELECT i.status, i.notes, i.tags, i.added_at, c.id, c.data_json FROM list_items i
-    JOIN companies c ON c.id = i.company_id WHERE i.list_id = ? ORDER BY i.added_at DESC`).all(id)
+  const sup = await suppressionFilter(orgId);
+  const items = (await db.all(`SELECT i.status, i.notes, i.tags, i.added_at, c.id, c.data_json FROM list_items i
+    JOIN companies c ON c.id = i.company_id WHERE i.list_id = ? ORDER BY i.added_at DESC`, id))
     .map((r) => ({ r, c: sup(json.parse(r.data_json)) })).filter((x) => x.c).map(({ r, c }) => { return { id: r.id, ...c, flags: flags(c), list_status: r.status, notes: r.notes, tags: r.tags ? r.tags.split(',') : [], added_at: r.added_at }; });
   return { ...l, items };
 }
 
-export function addToList(orgId, listId, companyIds) {
+export async function addToList(orgId, listId, companyIds) {
   const db = getDb();
-  if (!db.prepare('SELECT 1 FROM lists WHERE id = ? AND org_id = ?').get(listId, orgId)) throw new HttpError(404, 'Lista não encontrada');
-  const ok = db.prepare('SELECT 1 FROM companies WHERE id = ? AND org_id = ?');
-  const ins = db.prepare('INSERT OR IGNORE INTO list_items (list_id, company_id) VALUES (?, ?)');
+  if (!(await db.get('SELECT 1 FROM lists WHERE id = ? AND org_id = ?', listId, orgId))) throw new HttpError(404, 'Lista não encontrada');
   let added = 0;
-  for (const id of [].concat(companyIds || [])) if (ok.get(Number(id), orgId)) added += Number(ins.run(listId, Number(id)).changes);
+  for (const id of [].concat(companyIds || [])) {
+    if (await db.get('SELECT 1 FROM companies WHERE id = ? AND org_id = ?', Number(id), orgId)) {
+      added += (await db.run('INSERT OR IGNORE INTO list_items (list_id, company_id) VALUES (?, ?)', listId, Number(id))).changes;
+    }
+  }
   return { added };
 }
 
-export function updateItem(orgId, listId, companyId, { status, notes, tags }) {
+export async function updateItem(orgId, listId, companyId, { status, notes, tags }) {
   const db = getDb();
-  if (!db.prepare('SELECT 1 FROM lists WHERE id = ? AND org_id = ?').get(listId, orgId)) throw new HttpError(404, 'Lista não encontrada');
+  if (!(await db.get('SELECT 1 FROM lists WHERE id = ? AND org_id = ?', listId, orgId))) throw new HttpError(404, 'Lista não encontrada');
   if (status && !LIST_STATUSES.includes(status)) throw new HttpError(400, 'Status inválido');
-  db.prepare('UPDATE list_items SET status = COALESCE(?, status), notes = COALESCE(?, notes), tags = COALESCE(?, tags) WHERE list_id = ? AND company_id = ?')
-    .run(status ?? null, notes ?? null, Array.isArray(tags) ? tags.join(',') : tags ?? null, listId, companyId);
+  await db.run('UPDATE list_items SET status = COALESCE(?, status), notes = COALESCE(?, notes), tags = COALESCE(?, tags) WHERE list_id = ? AND company_id = ?',
+    status ?? null, notes ?? null, Array.isArray(tags) ? tags.join(',') : tags ?? null, listId, companyId);
 }
 
-export function removeFromList(orgId, listId, companyId) {
+export async function removeFromList(orgId, listId, companyId) {
   const db = getDb();
-  if (!db.prepare('SELECT 1 FROM lists WHERE id = ? AND org_id = ?').get(listId, orgId)) throw new HttpError(404, 'Lista não encontrada');
-  db.prepare('DELETE FROM list_items WHERE list_id = ? AND company_id = ?').run(listId, companyId);
+  if (!(await db.get('SELECT 1 FROM lists WHERE id = ? AND org_id = ?', listId, orgId))) throw new HttpError(404, 'Lista não encontrada');
+  await db.run('DELETE FROM list_items WHERE list_id = ? AND company_id = ?', listId, companyId);
 }
 
-export function deleteList(orgId, id) {
-  getDb().prepare('DELETE FROM lists WHERE id = ? AND org_id = ?').run(id, orgId);
+export async function deleteList(orgId, id) {
+  await getDb().run('DELETE FROM lists WHERE id = ? AND org_id = ?', id, orgId);
 }
 
 // ───────────── Exportação ─────────────

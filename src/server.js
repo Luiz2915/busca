@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { config, ROOT } from './config.js';
-import { getDb } from './db/index.js';
+import { initDb } from './db/index.js';
 import { loadConnectors } from './connectors/registry.js';
 import { handleApi } from './routes/api.js';
 import { HttpError, send, serveStatic } from './http/server-kit.js';
@@ -11,7 +11,7 @@ import { ensureRfData } from './db/rf.js';
 const PUBLIC_DIR = resolve(ROOT, 'public');
 
 export async function createApp() {
-  getDb();
+  await initDb();
   const { count, errors } = await loadConnectors();
   console.log(`[busca] ${count} conectores carregados${errors.length ? `, ${errors.length} com erro` : ''}`);
 

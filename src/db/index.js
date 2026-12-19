@@ -1,8 +1,9 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createClient } from '@libsql/client';
 import { config } from '../config.js';
 
-let db;
-
+// Banco principal (busca.db) em libSQL: arquivo local, ou remoto na Turso (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN).
+// Todas as operações são assíncronas. Uma fila serializa as operações (como o SQLite síncrono fazia).
+// Uma transação ocupa a fila até COMMIT/ROLLBACK: dentro de `tx(async (t) => ...)` use somente `t`, nunca getDb().
 const MIGRATIONS = [
   // 1 — núcleo multi-tenant
   `
@@ -140,51 +141,115 @@ const MIGRATIONS = [
   `,
 ];
 
+let client = null;
+let ready = null;
+let api = null;
+let chain = Promise.resolve();
+
+const exclusive = (fn) => {
+  const p = chain.then(fn);
+  chain = p.catch(() => {});
+  return p;
+};
+
+// libSQL não aceita undefined como argumento: vira NULL
+const norm = (args) => args.map((a) => (a === undefined ? null : a));
+
+// `run` em um handle; `exec` (sem argumentos) roda scripts com várias instruções
+function handle(run, runMulti) {
+  return {
+    async get(sql, ...args) { return (await run(sql, args)).rows[0]; },
+    async all(sql, ...args) { return (await run(sql, args)).rows; },
+    async run(sql, ...args) {
+      const r = await run(sql, args);
+      return { changes: Number(r.rowsAffected), lastInsertRowid: Number(r.lastInsertRowid ?? 0) };
+    },
+    exec: (sql) => runMulti(sql),
+  };
+}
+
+const rawExec = (sql, args) => client.execute({ sql, args: norm(args) });
+const rawMulti = (sql) => client.executeMultiple(sql);
+
+const dbUrl = () => (config.tursoUrl ? config.tursoUrl : 'file:' + config.dbFile);
+
+/** Abre a conexão (se ainda não aberta) e aplica as migrações. Idempotente; chame na inicialização. */
+export function initDb(url = dbUrl(), authToken = config.tursoToken) {
+  if (ready) return ready;
+  if (!client) client = createClient(authToken ? { url, authToken } : { url });
+  const pragmas = config.tursoUrl ? 'PRAGMA foreign_keys = ON;' : 'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;';
+  api = makeApi();
+  ready = (async () => {
+    await client.executeMultiple(pragmas);
+    await migrate(client);
+  })();
+  return ready;
+}
+
+/** Handle do banco principal (métodos com Promise). Abre o banco sozinho se ainda não foi aberto. */
 export function getDb() {
-  if (db) return db;
-  db = new DatabaseSync(config.dbFile);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  migrate(db);
-  return db;
+  if (!api) initDb();
+  return api;
 }
 
-export function openDb(file) {
-  // Usado em testes: banco isolado
-  db = new DatabaseSync(file);
-  db.exec('PRAGMA foreign_keys = ON;');
-  migrate(db);
-  return db;
+function makeApi() {
+  const h = handle(
+    (sql, args) => exclusive(async () => { await ready; return rawExec(sql, args); }),
+    (sql) => exclusive(async () => { await ready; return rawMulti(sql); }),
+  );
+  return { ...h, tx: runTx };
 }
 
-function migrate(d) {
-  d.exec('CREATE TABLE IF NOT EXISTS schema_version (v INTEGER NOT NULL)');
-  const row = d.prepare('SELECT v FROM schema_version').get();
-  let v = row ? row.v : 0;
-  if (!row) d.prepare('INSERT INTO schema_version (v) VALUES (0)').run();
-  for (; v < MIGRATIONS.length; v++) {
-    d.exec('BEGIN');
+async function runTx(fn) {
+  return exclusive(async () => {
+    await ready;
+    const t = await client.transaction('write');
+    const th = handle((sql, args) => t.execute({ sql, args: norm(args) }), (sql) => t.executeMultiple(sql));
     try {
-      d.exec(MIGRATIONS[v]);
-      d.prepare('UPDATE schema_version SET v = ?').run(v + 1);
-      d.exec('COMMIT');
+      const r = await fn(th);
+      await t.commit();
+      return r;
     } catch (e) {
-      d.exec('ROLLBACK');
+      await t.rollback().catch(() => {});
+      throw e;
+    }
+  });
+}
+
+/** Usado em testes: banco isolado (arquivo próprio). */
+export async function openDb(file) {
+  await closeDb();
+  await initDb('file:' + file, undefined);
+  return getDb();
+}
+
+export async function closeDb() {
+  await chain.catch(() => {});
+  if (client) client.close();
+  client = null; ready = null; api = null; chain = Promise.resolve();
+}
+
+async function migrate(c) {
+  await c.execute('CREATE TABLE IF NOT EXISTS schema_version (v INTEGER NOT NULL)');
+  const row = (await c.execute('SELECT v FROM schema_version')).rows[0];
+  let v = row ? Number(row.v) : 0;
+  if (!row) await c.execute('INSERT INTO schema_version (v) VALUES (0)');
+  for (; v < MIGRATIONS.length; v++) {
+    const t = await c.transaction('write');
+    try {
+      await t.executeMultiple(MIGRATIONS[v]);
+      await t.execute({ sql: 'UPDATE schema_version SET v = ?', args: [v + 1] });
+      await t.commit();
+    } catch (e) {
+      await t.rollback().catch(() => {});
       throw e;
     }
   }
 }
 
+/** Transação: `await tx(async (t) => { await t.run(...); await t.get(...); })`. Dentro, use somente `t`. */
 export function tx(fn) {
-  const d = getDb();
-  d.exec('BEGIN');
-  try {
-    const r = fn(d);
-    d.exec('COMMIT');
-    return r;
-  } catch (e) {
-    d.exec('ROLLBACK');
-    throw e;
-  }
+  return getDb().tx(fn);
 }
 
 export const json = {

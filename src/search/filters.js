@@ -63,8 +63,8 @@ export function score(c, q) {
 }
 
 /** Lista de supressão (opt-out LGPD): remove quem pediu para não ser contatado. */
-export function suppressionFilter(orgId) {
-  const rows = getDb().prepare('SELECT kind, value FROM suppression WHERE org_id = ? OR org_id IS NULL').all(orgId);
+export async function suppressionFilter(orgId) {
+  const rows = await getDb().all('SELECT kind, value FROM suppression WHERE org_id = ? OR org_id IS NULL', orgId);
   if (!rows.length) return (c) => c;
   const set = new Set(rows.map((r) => `${r.kind}:${r.value}`));
   return (c) => {

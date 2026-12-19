@@ -32,16 +32,16 @@ export async function rateLimit(id, rps = 5, burst = rps) {
 
 /** Cache persistente em SQLite com TTL. */
 export const cache = {
-  get(key) {
-    const row = getDb().prepare('SELECT value, expires_at FROM cache WHERE key = ?').get(key);
+  async get(key) {
+    const row = await getDb().get('SELECT value, expires_at FROM cache WHERE key = ?', key);
     if (!row) return undefined;
-    if (row.expires_at < Date.now()) { getDb().prepare('DELETE FROM cache WHERE key = ?').run(key); return undefined; }
+    if (row.expires_at < Date.now()) { await getDb().run('DELETE FROM cache WHERE key = ?', key); return undefined; }
     return JSON.parse(row.value);
   },
-  set(key, value, ttlSec = 3600) {
-    getDb().prepare('INSERT OR REPLACE INTO cache (key, value, expires_at) VALUES (?, ?, ?)').run(key, JSON.stringify(value), Date.now() + ttlSec * 1000);
+  async set(key, value, ttlSec = 3600) {
+    await getDb().run('INSERT OR REPLACE INTO cache (key, value, expires_at) VALUES (?, ?, ?)', key, JSON.stringify(value), Date.now() + ttlSec * 1000);
   },
-  purgeExpired() { return getDb().prepare('DELETE FROM cache WHERE expires_at < ?').run(Date.now()).changes; },
+  async purgeExpired() { return (await getDb().run('DELETE FROM cache WHERE expires_at < ?', Date.now())).changes; },
 };
 
 /**

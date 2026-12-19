@@ -3,7 +3,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config.js';
-import { getDb } from '../db/index.js';
+import { getDb, tx } from '../db/index.js';
 import { activeConnectors, instantiate } from '../connectors/registry.js';
 import { recordUsage, audit } from '../services/audit.js';
 import { upsertCompany } from '../services/companies.js';
@@ -68,8 +68,8 @@ export class SearchJob extends EventEmitter {
       this.status = 'running';
       this.query = parseQuery(this.text, this.overrides);
       const q = this.query;
-      db.prepare('INSERT INTO searches (id, org_id, user_id, query_text, query_json, status) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(this.id, this.orgId, this.userId ?? null, this.text, JSON.stringify(q), 'running');
+      await db.run('INSERT INTO searches (id, org_id, user_id, query_text, query_json, status) VALUES (?, ?, ?, ?, ?, ?)',
+        this.id, this.orgId, this.userId ?? null, this.text, JSON.stringify(q), 'running');
       this.emitEv('parsed', { query: q });
 
       let companies = [];
@@ -90,7 +90,7 @@ export class SearchJob extends EventEmitter {
       // filtro de local + filtros que o enriquecimento não altera
       companies = companies.filter((c) => inLocation(c, this.loc) && passesFilters(c, q.filters, { phase: 'pre' }));
       if (this.enrichEnabled && !this.ctrl.signal.aborted) companies = await this.enrich(companies, q);
-      const sup = suppressionFilter(this.orgId);
+      const sup = await suppressionFilter(this.orgId);
       companies = companies.map(sup).filter(Boolean).filter((c) => passesFilters(c, q.filters));
       this.stats.afterFilters = companies.length;
       for (const c of companies) c.score = score(c, q);
@@ -100,25 +100,26 @@ export class SearchJob extends EventEmitter {
       companies = companies.slice(0, this.limit);
 
       // persistência
-      const insRes = db.prepare('INSERT OR REPLACE INTO search_results (search_id, company_id, rank, score) VALUES (?, ?, ?, ?)');
-      db.exec('BEGIN');
-      try {
-        companies.forEach((c, i) => { c.id = upsertCompany(this.orgId, c); insRes.run(this.id, c.id, i, c.score); });
-        db.exec('COMMIT');
-      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      await tx(async (t) => {
+        for (let i = 0; i < companies.length; i++) {
+          const c = companies[i];
+          c.id = await upsertCompany(this.orgId, c, t);
+          await t.run('INSERT OR REPLACE INTO search_results (search_id, company_id, rank, score) VALUES (?, ?, ?, ?)', this.id, c.id, i, c.score);
+        }
+      });
       // não guarda a lista na memória do processo: a leitura vem do banco (searchSnapshot)
       this.results = companies.length > 2000 ? [] : companies.map((c) => ({ ...c, flags: flags(c) }));
       this.resultCount = companies.length;
       this.status = this.ctrl.signal.aborted ? 'cancelled' : 'done';
-      db.prepare("UPDATE searches SET status = ?, stats_json = ?, result_count = ?, finished_at = datetime('now') WHERE id = ?")
-        .run(this.status, JSON.stringify({ ...this.stats, location: this.loc }), companies.length, this.id);
+      await db.run("UPDATE searches SET status = ?, stats_json = ?, result_count = ?, finished_at = datetime('now') WHERE id = ?",
+        this.status, JSON.stringify({ ...this.stats, location: this.loc }), companies.length, this.id);
       audit(this.orgId, this.userId, 'search.run', { id: this.id, text: this.text, results: companies.length });
       this.emitEv('done', { count: companies.length, stats: this.stats });
     } catch (e) {
       console.error('[search]', e);
       this.status = 'error';
       this.error = e.message;
-      db.prepare("UPDATE searches SET status = 'error', stats_json = ?, finished_at = datetime('now') WHERE id = ?").run(JSON.stringify({ ...this.stats, error: e.message }), this.id);
+      await db.run("UPDATE searches SET status = 'error', stats_json = ?, finished_at = datetime('now') WHERE id = ?", JSON.stringify({ ...this.stats, error: e.message }), this.id);
       this.emitEv('error', { message: e.message });
     }
     return this;
@@ -126,7 +127,7 @@ export class SearchJob extends EventEmitter {
 
   /** Consulta todas as fontes de busca ativas em paralelo. */
   async fanOut(q, loc) {
-    const list = activeConnectors(this.orgId, 'search', this.onlySources);
+    const list = await activeConnectors(this.orgId, 'search', this.onlySources);
     if (!list.length) this.stats.warnings.push('Nenhuma fonte de busca ativa e configurada. Ative fontes em "Fontes de dados".');
     const all = [];
     await Promise.all(list.map(async (c) => {
@@ -136,8 +137,8 @@ export class SearchJob extends EventEmitter {
       // (ex.: "costureira", "ateliê de costura", "ajustes de roupas") e junta tudo.
       const phrases = !q.name && q.segment?.queries?.length && !c.handlesPhrases && ['maps', 'social'].includes(c.category) ? q.segment.queries.slice(0, 3) : null;
       const r = await this.timed(c.id, async () => {
-        if (!phrases) return this.conn(c.id).search(q, loc, { limit: this.limit });
-        const conn = this.conn(c.id), acc = [];
+        if (!phrases) return (await this.conn(c.id)).search(q, loc, { limit: this.limit });
+        const conn = await this.conn(c.id), acc = [];
         for (const ph of phrases) acc.push(...await conn.search({ ...q, terms: ph }, loc, { limit: this.limit }));
         return acc;
       });
@@ -153,11 +154,11 @@ export class SearchJob extends EventEmitter {
   }
 
   async cnpjLookup(cnpj) {
-    const list = activeConnectors(this.orgId, 'cnpj').sort((a, b) => (CNPJ_ORDER.indexOf(a.id) + 99) % 99 - (CNPJ_ORDER.indexOf(b.id) + 99) % 99);
+    const list = (await activeConnectors(this.orgId, 'cnpj')).sort((a, b) => (CNPJ_ORDER.indexOf(a.id) + 99) % 99 - (CNPJ_ORDER.indexOf(b.id) + 99) % 99);
     let found = null;
     for (const c of list) {
       this.emitEv('source', { id: c.id, name: c.name, status: 'running' });
-      const r = await this.timed(c.id, () => this.conn(c.id).lookupCnpj(cnpj));
+      const r = await this.timed(c.id, async () => (await this.conn(c.id)).lookupCnpj(cnpj));
       const st = r.ok ? { name: c.name, status: 'ok', count: r.value ? 1 : 0, ms: Math.round(r.ms) } : { name: c.name, status: 'error', error: r.error.message, ms: Math.round(r.ms) };
       this.stats.sources[c.id] = st;
       this.emitEv('source', { id: c.id, ...st });
@@ -169,13 +170,13 @@ export class SearchJob extends EventEmitter {
 
   /** Enriquecimento: CNPJ por nome na base local, consulta cadastral, site institucional e Instagram. */
   async enrich(companies, q) {
-    const active = new Set(activeConnectors(this.orgId, 'enrich').map((c) => c.id));
+    const active = new Set((await activeConnectors(this.orgId, 'enrich')).map((c) => c.id));
     const st = this.stats.enrichment;
     const needsContact = (c) => !c.emails.length || !Object.keys(c.socials).length || !c.phones.some((p) => p.whatsapp === 'confirmed');
 
     // 1. CNPJ por correspondência de nome + cidade na base local da Receita
     if (active.has('receita_local')) {
-      const rl = this.conn('receita_local');
+      const rl = await this.conn('receita_local');
       if (rl.available()) {
         let n = 0;
         for (const c of companies.filter((x) => !x.cnpj && x.address.city).slice(0, 300)) {
@@ -195,7 +196,7 @@ export class SearchJob extends EventEmitter {
 
     const run = async (id, items, max) => {
       if (!active.has(id) || !items.length) return;
-      const conn = this.conn(id);
+      const conn = await this.conn(id);
       const queue = items.slice(0, max);
       let ok = 0, fail = 0;
       this.emitEv('enrich', { id, status: 'running', total: queue.length });
@@ -240,17 +241,17 @@ const slim = (c) => ({
   sources: [...new Set(c.sources.map((x) => x.connector))].map((connector) => ({ connector })), score: c.score, flags: c.flags,
 });
 
-export function searchSnapshot(orgId, id, { full = false } = {}) {
+export async function searchSnapshot(orgId, id, { full = false } = {}) {
   const db = getDb();
   const job = jobs.get(id);
   if (job && job.orgId === orgId && (job.status === 'running' || job.status === 'pending')) {
     return { id, status: job.status, query: job.query, stats: job.stats, location: job.loc, results: [], events: job.events };
   }
-  const s = db.prepare('SELECT * FROM searches WHERE id = ? AND org_id = ?').get(id, orgId);
+  const s = await db.get('SELECT * FROM searches WHERE id = ? AND org_id = ?', id, orgId);
   if (!s) return null;
-  const rows = db.prepare(`SELECT c.id, c.data_json, r.score FROM search_results r JOIN companies c ON c.id = r.company_id WHERE r.search_id = ? ORDER BY r.rank`).all(id);
+  const rows = await db.all(`SELECT c.id, c.data_json, r.score FROM search_results r JOIN companies c ON c.id = r.company_id WHERE r.search_id = ? ORDER BY r.rank`, id);
   const stats = JSON.parse(s.stats_json || '{}');
-  const sup = suppressionFilter(orgId);
+  const sup = await suppressionFilter(orgId);
   const qf = JSON.parse(s.query_json).filters || {};
   const results = [];
   for (const r of rows) {

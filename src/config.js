@@ -25,6 +25,9 @@ export const config = {
   host: env('HOST', '0.0.0.0'),
   dataDir: resolve(ROOT, env('DATA_DIR', 'data')),
   dbFile: env('DB_FILE', ''),
+  // Turso (libSQL remoto). Sem TURSO_DATABASE_URL, usa o arquivo local DB_FILE.
+  tursoUrl: env('TURSO_DATABASE_URL', ''),
+  tursoToken: env('TURSO_AUTH_TOKEN', ''),
   secret: env('BUSCA_SECRET', ''),
   publicRegistration: bool('PUBLIC_REGISTRATION', 'true'),
   userAgent: env('USER_AGENT', 'BuscaBot/1.0 (+https://example.com/bot; contato@example.com)'),
