@@ -37,6 +37,7 @@ async function download(url, file) {
       body.on('data', (c) => { got += c.length; if (got >= next) { console.log(`  ${file}: ${(got / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`); next += 200e6; } });
       await pipeline(body, createWriteStream(file, { flags: append ? 'a' : 'w' }));
       if (total && statSync(file).size < total) throw new Error(`incompleto (${statSync(file).size}/${total})`);
+      if (statSync(file).size < 1e6) throw new Error(`arquivo vazio ou inválido (${statSync(file).size} bytes): ${file}`);
       console.log(`  ✓ ${file} (${(statSync(file).size / 1e6).toFixed(0)} MB)`);
       return;
     } catch (e) {

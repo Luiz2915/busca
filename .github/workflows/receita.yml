@@ -52,6 +52,7 @@ jobs:
           UFS="${{ github.event.inputs.ufs || 'GO' }}"
           node --disable-warning=ExperimentalWarning scripts/import-receita.js --dir=rfzip --uf="$UFS" --cnaes=taxonomia --mes="$(cat rfzip/MES)" --out=rf.db
           ls -lh rf.db
+          node -e "const {DatabaseSync}=require('node:sqlite');const n=new DatabaseSync('rf.db').prepare('SELECT COUNT(*) n FROM rf_estabelecimentos').get().n;console.log('registros:',n);if(n<1000){console.error('::error::base vazia, publicação cancelada');process.exit(1)}"
           gzip -9 -c rf.db > rf.db.gz
           ls -lh rf.db.gz
       - name: Publicar release receita-dados
