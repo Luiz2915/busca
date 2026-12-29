@@ -38,7 +38,7 @@ async function download(url, file) {
       await pipeline(body, createWriteStream(file, { flags: append ? 'a' : 'w' }));
       if (total && statSync(file).size < total) throw new Error(`incompleto (${statSync(file).size}/${total})`);
       { const fd = openSync(file, "r"), buf = Buffer.alloc(4); readSync(fd, buf, 0, 4, 0); closeSync(fd);
-        if (buf.toString("latin1", 0, 2) !== "PK") { const txt = readFileSync(file, "utf8").slice(0, 120).replace(/\s+/g, " "); throw new Error(`não é um zip válido (${statSync(file).size} bytes): ${txt}`); } }
+        if (buf.toString("latin1", 0, 2) !== "PK") { const hb = Buffer.alloc(200), fd2 = openSync(file, "r"); const n = readSync(fd2, hb, 0, 200, 0); closeSync(fd2); const txt = hb.toString("utf8", 0, n).replace(/\s+/g, " "); throw new Error(`não é um zip válido (${statSync(file).size} bytes): ${txt}`); } }
       console.log(`  ✓ ${file} (${(statSync(file).size / 1e6).toFixed(0)} MB)`);
       return;
     } catch (e) {
