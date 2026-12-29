@@ -2,7 +2,7 @@
 // Baixa os arquivos do CNPJ do mês mais recente no servidor público da Receita Federal (WebDAV).
 // Uso: node scripts/fetch-receita.js --dest=rfzip [--mes=2026-11] [--token=YggdBLfdninEJX9]
 // O token é o do compartilhamento público da Receita; se a Receita trocar, informe o novo em --token ou RF_TOKEN.
-import { mkdirSync, createWriteStream, existsSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, createWriteStream, existsSync, statSync, writeFileSync, openSync, readSync, closeSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
@@ -37,7 +37,8 @@ async function download(url, file) {
       body.on('data', (c) => { got += c.length; if (got >= next) { console.log(`  ${file}: ${(got / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`); next += 200e6; } });
       await pipeline(body, createWriteStream(file, { flags: append ? 'a' : 'w' }));
       if (total && statSync(file).size < total) throw new Error(`incompleto (${statSync(file).size}/${total})`);
-      if (statSync(file).size < 1e6) throw new Error(`arquivo vazio ou inválido (${statSync(file).size} bytes): ${file}`);
+      { const fd = openSync(file, "r"), buf = Buffer.alloc(4); readSync(fd, buf, 0, 4, 0); closeSync(fd);
+        if (buf.toString("latin1", 0, 2) !== "PK") { const txt = readFileSync(file, "utf8").slice(0, 120).replace(/\s+/g, " "); throw new Error(`não é um zip válido (${statSync(file).size} bytes): ${txt}`); } }
       console.log(`  ✓ ${file} (${(statSync(file).size / 1e6).toFixed(0)} MB)`);
       return;
     } catch (e) {
