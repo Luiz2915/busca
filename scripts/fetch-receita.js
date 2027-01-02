@@ -2,7 +2,7 @@
 // Baixa os arquivos do CNPJ do mês mais recente no servidor público da Receita Federal (WebDAV).
 // Uso: node scripts/fetch-receita.js --dest=rfzip [--mes=2026-11] [--token=YggdBLfdninEJX9]
 // O token é o do compartilhamento público da Receita; se a Receita trocar, informe o novo em --token ou RF_TOKEN.
-import { mkdirSync, createWriteStream, existsSync, statSync, writeFileSync, openSync, readSync, closeSync, readFileSync } from 'node:fs';
+import { mkdirSync, createWriteStream, existsSync, statSync, writeFileSync, openSync, readSync, closeSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
@@ -43,6 +43,8 @@ async function download(url, file) {
       return;
     } catch (e) {
       console.warn(`  tentativa ${attempt} falhou para ${file}: ${e.cause?.code || ''} ${e.message}`);
+      // arquivo que não começa com PK está corrompido (página de erro): apaga para não continuar por cima dele
+      try { if (existsSync(file)) { const b = Buffer.alloc(2), d = openSync(file, "r"); readSync(d, b, 0, 2, 0); closeSync(d); if (b.toString("latin1") !== "PK") unlinkSync(file); } } catch {}
       if (attempt === 8) throw e;
       await new Promise((r) => setTimeout(r, Math.min(60000 * attempt, 300000)));
     }
