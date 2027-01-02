@@ -5,6 +5,12 @@ import { norm, haversine } from '../core/text.js';
 import { UFS } from '../core/model.js';
 import { KNOWN_CITIES } from './parser.js';
 import { activeConnectors, instantiate } from '../connectors/registry.js';
+import { getRfDb } from '../db/rf.js';
+
+/** UFs que a base da Receita cobre (ex.: GO): em cidades homônimas sem UF, são as preferidas. */
+function rfUfs() {
+  try { return String(getRfDb()?.prepare("SELECT v FROM rf_meta WHERE k = 'ufs'").get()?.v || '').split(',').map((s) => s.trim()).filter(Boolean); } catch { return []; }
+}
 
 const STATE_CAPITALS = { AC: 'Rio Branco', AL: 'Maceió', AP: 'Macapá', AM: 'Manaus', BA: 'Salvador', CE: 'Fortaleza', DF: 'Brasília', ES: 'Vitória', GO: 'Goiânia', MA: 'São Luís', MT: 'Cuiabá', MS: 'Campo Grande', MG: 'Belo Horizonte', PA: 'Belém', PB: 'João Pessoa', PR: 'Curitiba', PE: 'Recife', PI: 'Teresina', RJ: 'Rio de Janeiro', RN: 'Natal', RS: 'Porto Alegre', RO: 'Porto Velho', RR: 'Boa Vista', SC: 'Florianópolis', SP: 'São Paulo', SE: 'Aracaju', TO: 'Palmas' };
 
@@ -35,7 +41,8 @@ export async function findMunicipio(name, uf) {
   if (rows.length > 1) {
     // homônimos: prefere o de UF informada ou o mais populoso conhecido
     const k = KNOWN_CITIES[n];
-    return rows.find((r) => r.uf === k?.uf) || rows[0];
+    const cover = rfUfs();
+    return rows.find((r) => r.uf === k?.uf) || rows.find((r) => cover.includes(r.uf)) || rows[0];
   }
   return null;
 }
