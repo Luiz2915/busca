@@ -328,12 +328,12 @@ function renderResults(out, snap) {
       h('thead', {}, h('tr', {}, h('th', { style: { width: '28px' } }, all), h('th', {}, 'Empresa'), h('th', {}, 'Contatos'), h('th', {}, ''), h('th', { class: 'hide-sm' }, 'Local'), h('th', { class: 'hide-sm' }, 'Fontes'), h('th', { class: 'hide-sm' }, 'Pont.'))),
       tbody));
   };
-  const vs = h('div', { class: 'view-switch' }, [['table', 'Tabela'], ['map', 'Mapa']].map(([k, l]) => h('button', { class: state.view === k ? 'on' : '', onclick: (e) => { state.view = k; [...vs.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); draw(); } }, l)));
+  state.view = 'table'; // aba Mapa removida
   mount(out,
     (st.warnings || []).length ? h('div', { class: 'warn-box' }, st.warnings.join(' · ')) : null,
     h('div', { class: 'results-head' },
       h('div', {}, h('h2', {}, `${res.length.toLocaleString('pt-BR')} empresa${res.length === 1 ? '' : 's'}`), h('div', { class: 'small muted' }, `${st.raw ?? 0} registros brutos → ${st.merged ?? 0} únicos → ${st.afterFilters ?? res.length} após filtros`)),
-      h('div', { class: 'actions' }, selInfo, templatePicker(), vs,
+      h('div', { class: 'actions' }, selInfo, templatePicker(),
         h('button', { class: 'btn wa-btn', onclick: () => sendQueue(state.selected.size ? res.filter((c) => state.selected.has(c.id)) : res) }, h('span', { html: WA_ICON }), state.selected.size ? ' Mandar mensagem às selecionadas' : ' Mandar mensagem a todos'),
         h('button', { class: 'btn', onclick: () => addToListModal(state.selected.size ? [...state.selected] : res.map((c) => c.id)) }, state.selected.size ? '＋ Adicionar selecionadas à lista' : '＋ Salvar todas em lista'),
         h('a', { class: 'btn', href: `/api/searches/${snap.id}/export?format=csv` }, '⬇ CSV'),
