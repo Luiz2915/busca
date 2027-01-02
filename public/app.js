@@ -577,6 +577,8 @@ function AccountView() {
 
 // ───────────── inicialização ─────────────
 async function boot() {
+  const root = $('#app');
+  if (root) root.innerHTML = '<div style="padding:48px 24px;text-align:center;font-size:18px"><strong>Carregando o Busca…</strong><p style="color:#777;margin-top:12px">Se o servidor estava parado, ele leva até 1 minuto para acordar. Não feche a página.</p></div>';
   try {
     const me = await api('/api/me');
     state.user = me.user; state.org = me.org;
