@@ -21,13 +21,22 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 async function api(path, { method = 'GET', body } = {}) {
-  let res;
-  try {
-    res = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'busca' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
-  } catch { throw new Error('Sem conexão com o servidor da API.'); }
-  const isJson = res.headers.get('content-type')?.includes('json');
+  let res, isJson = false;
+  const t0 = Date.now();
+  for (let i = 0; ; i++) {
+    try {
+      res = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'busca' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+      isJson = res.headers.get('content-type')?.includes('json');
+    } catch { res = null; }
+    // servidor gratuito acordando: o proxy devolve HTML/502 por alguns segundos — espera e tenta de novo
+    const waking = !res || (!isJson && path.startsWith('/api/') && !path.includes('/export'));
+    if (!waking || Date.now() - t0 > 90000) break;
+    if (i === 0) toast('Servidor acordando… só um instante');
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  if (!res) throw new Error('Sem conexão com o servidor da API.');
   // Hospedagem estática (ex.: Netlify) sem o servidor da API configurado devolve HTML em /api/*
-  if (!isJson && path.startsWith('/api/') && !path.includes('/export')) throw new Error('O servidor da API não respondeu. Confira o endereço do backend no netlify.toml (redirect de /api/*).');
+  if (!isJson && path.startsWith('/api/') && !path.includes('/export')) throw new Error('O servidor não respondeu. Tente de novo em alguns segundos.');
   const data = isJson ? await res.json() : await res.text();
   if (res.status === 401 && !path.startsWith('/api/auth')) { state.user = null; route(); throw new Error('Sessão expirada'); }
   if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
@@ -168,7 +177,7 @@ function AuthView() {
 
 // ───────────── pesquisa ─────────────
 function SearchView(id) {
-  const s = (state.searchForm ||= { service: '', overrides: { filters: {}, location: {} }, sources: null, enrich: true, adv: false });
+  const s = (state.searchForm ||= { service: '', overrides: { filters: {}, location: {} }, sources: null, enrich: false, adv: false });
   s.overrides.filters = {}; // sem filtros manuais: tudo automático (quem tem WhatsApp/telefone aparece primeiro)
   const loc = s.overrides.location;
   const root = h('div', {});

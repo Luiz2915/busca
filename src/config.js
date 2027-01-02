@@ -32,8 +32,8 @@ export const config = {
   publicRegistration: bool('PUBLIC_REGISTRATION', 'true'),
   userAgent: env('USER_AGENT', 'BuscaBot/1.0 (+https://example.com/bot; contato@example.com)'),
   contactEmail: env('CONTACT_EMAIL', 'contato@example.com'),
-  httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS', 15000)),
-  connectorTimeoutMs: Number(env('CONNECTOR_TIMEOUT_MS', 45000)),
+  httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS', 6000)),
+  connectorTimeoutMs: Number(env('CONNECTOR_TIMEOUT_MS', 7000)),
   crawler: {
     enabled: bool('CRAWLER_ENABLED', 'true'),
     maxSitesPerSearch: Number(env('CRAWLER_MAX_SITES', 40)),
